@@ -1,0 +1,14 @@
+{
+  "metadataAttributes": {
+    "doc_id": "voiceai-07",
+    "title": "Voice AI Security, Privacy and Compliance",
+    "description": "Voice data protection, regulations, safeguards, voice-specific threats, consent and checklist",
+    "category": "security-compliance",
+    "topics": ["security", "privacy", "gdpr", "hipaa", "consent"],
+    "language": "en",
+    "version": "1.0",
+    "page_count": 6,
+    "has_images": true,
+    "created": "2026-10-26"
+  }
+}

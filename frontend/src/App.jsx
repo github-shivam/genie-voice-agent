@@ -1,0 +1,777 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  adminStatus,
+  authConfig,
+  authMe,
+  chatStream,
+  greeting,
+  logout as apiLogout,
+  onUnauthorized,
+  stt,
+} from "./api.js";
+import AuthScreen from "./components/AuthScreen.jsx";
+import Composer from "./components/Composer.jsx";
+import IncidentAdmin from "./components/IncidentAdmin.jsx";
+import MessageBubble from "./components/MessageBubble.jsx";
+import UserMenu from "./components/UserMenu.jsx";
+import VoiceOverlay from "./components/VoiceOverlay.jsx";
+import { prefetchScribe, useRealtimeScribe } from "./hooks/useRealtimeScribe.js";
+import { useMediaQuery } from "./hooks/useMediaQuery.js";
+import { useRecorder } from "./hooks/useRecorder.js";
+import { useSpeechQueue } from "./hooks/useSpeechQueue.js";
+import { prefetchVoiceActivity, useVoiceActivity } from "./hooks/useVoiceActivity.js";
+import { canDismissSignIn, guestsAllowed, needsSignIn } from "./authGate.js";
+import { hasWords, isEchoOfPlayback } from "./echo.js";
+import { chatHistory } from "./history.js";
+import { mentionsName } from "./personalize.js";
+
+let nextId = 1;
+
+const GUEST_KEY = "genie.guest";
+const GREETING_WAIT_MS = 2500; // a slow greeting is skipped rather than keeping the mic closed
+const GREETING_COOLDOWN_MS = 60_000; // no new greeting if voice mode was just closed
+
+function loadGuest() {
+  try {
+    return localStorage.getItem(GUEST_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function saveGuest(on) {
+  try {
+    if (on) localStorage.setItem(GUEST_KEY, "1");
+    else localStorage.removeItem(GUEST_KEY);
+  } catch {
+    // storage unavailable: the choice just is not remembered
+  }
+}
+
+// Keep the microphone open while an answer is being prepared, so the person can change their
+// question mid-wait. Off by default: it relies on the browser's echo cancellation keeping
+// Genie's own voice out of the transcript, which needs testing on the target devices first.
+// Enable with VITE_VOICE_BARGE_IN=true in frontend/.env.
+const BARGE_IN = import.meta.env.VITE_VOICE_BARGE_IN === "true";
+
+// Keep the microphone open while Genie is speaking, so starting to talk interrupts it. On by
+// default; set VITE_VOICE_INTERRUPT=false in frontend/.env to go back to tap-the-orb only. Genie's
+// own voice is told apart from yours by echo cancellation plus a check of what it just said
+// (echo.js), but a headset is still the safest on a laptop's speakers.
+const INTERRUPT = import.meta.env.VITE_VOICE_INTERRUPT !== "false";
+
+// Ducking: when the voice-activity detector hears the person while Genie speaks, Genie gets quieter
+// at once; a transcript that is not Genie's echo then confirms the interruption and stops it. With
+// no confirmation within CONFIRM_MS (a cough, an echo) the volume comes back and Genie carries on.
+const DUCK_AFTER_MS = 300; // a clip's first moments are ignored: the echo canceller needs a beat
+const CONFIRM_MS = 700;
+// After the person has cut Genie off, what they say next is their question even while the previous
+// one is still being prepared (without VITE_VOICE_BARGE_IN it would be ignored). Their words are
+// only transcribed once they have finished, so the window must outlast a sentence.
+const YIELD_WINDOW_MS = 15_000;
+
+const SPLIT_QUERY = "(min-width: 900px)";
+
+const CAPTIONS_KEY = "genie.captions";
+
+function loadCaptions() {
+  try {
+    return localStorage.getItem(CAPTIONS_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+const EXAMPLES = [
+  "Which P1 incidents are active?",
+  "What's the latest on the payments outage?",
+  "Is the order sync problem resolved or still in progress?",
+];
+
+export default function App() {
+  const [messages, setMessages] = useState([]);
+  const [status, setStatus] = useState(""); // "", "Transcribing…", "Thinking…"
+  const [streaming, setStreaming] = useState(false); // an answer is still arriving
+  const [muted, setMuted] = useState(false);
+  const [view, setView] = useState("chat"); // "chat" or "admin"
+  const [adminEnabled, setAdminEnabled] = useState(false);
+  // Voice mode: a full-screen conversation that keeps listening after every answer.
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [voiceHold, setVoiceHold] = useState(false); // mic turned off, so do not listen again
+  const [voiceNotice, setVoiceNotice] = useState("");
+  const [voiceFrom, setVoiceFrom] = useState(0); // first message id of the current session
+  const [captions, setCaptions] = useState(loadCaptions);
+  // Accounts are optional. `user` is { name, username }, or null for a guest.
+  const [user, setUser] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authRequired, setAuthRequired] = useState(false); // the backend's AUTH_REQUIRED: no guests
+  const [showAuth, setShowAuth] = useState(false);
+  const [voiceGreeting, setVoiceGreeting] = useState(false); // the opening greeting is on its way
+  // Realtime voice input could not start, so turns are recorded and uploaded instead. The mic is
+  // then only opened when Genie is neither speaking nor working (it would record Genie itself).
+  const [batchMode, setBatchMode] = useState(false);
+  const userRef = useRef(null);
+  // Questions since Genie last said the person's name; the backend uses it to decide when a name
+  // fits. Starts high so the first reply may use it.
+  const sinceNameRef = useRef(99);
+  const lastVoiceCloseRef = useRef(0);
+  const greetingAudioRef = useRef(null); // { text, url }: the greeting's audio, kept for next time
+  const greetingAbortRef = useRef(null);
+  const mutedRef = useRef(false);
+  const batchModeRef = useRef(false);
+  const voiceOpenRef = useRef(false);
+  const voiceStartingRef = useRef(false);
+  const abortChatRef = useRef(null); // cancels the request of the question being answered
+  const turnRef = useRef(0); // which question is current; a superseded one must not touch state
+  const busyRef = useRef(false);
+  const incidentRef = useRef(null); // number of the incident discussed in the last answer
+  const messagesRef = useRef([]); // latest messages, for callbacks created before a re-render
+  const bottomRef = useRef(null);
+  // On a wide screen voice mode shares the window with the chat (voice on the right half), so the
+  // answers and incident cards stay visible while talking. On a narrow one it is full screen.
+  const splitScreen = useMediaQuery(SPLIT_QUERY);
+  const recorder = useRecorder();
+  const speech = useSpeechQueue();
+  const playingId = speech.playingId; // the message (or "talker") whose voice is playing
+  const playingRef = useRef(null); // id of the clip being spoken, for callbacks made earlier
+  const spokenRef = useRef([]); // what Genie said: { item, text, at }, `at` null while still being said
+  const yieldedAtRef = useRef(0); // when the person last cut Genie off
+  const duckTimerRef = useRef(null); // runs from "might be talking" until confirmed or dismissed
+  const utteranceStartRef = useRef(null); // when the first words of what is being said were heard
+  // Genie's own voice in a transcript is not the person. Only a clip that is playing, or ended just
+  // now (echo.js ECHO_TAIL_MS), can be heard in the microphone. What counts is when the person began
+  // talking: the transcript arrives later than the sound.
+  const isEchoNow = (text, heardAt) =>
+    isEchoOfPlayback(text, spokenRef.current, heardAt ?? utteranceStartRef.current ?? Date.now());
+  const scribe = useRealtimeScribe({
+    // The microphone stays open for the whole conversation, so what to do with a transcript is
+    // decided here, from what Genie is doing, rather than by opening or closing the mic.
+    onCommitted: (text) => {
+      const speaking = playingRef.current !== null;
+      const heardAt = utteranceStartRef.current ?? Date.now();
+      utteranceStartRef.current = null; // the next words start a new utterance
+      if (!hasWords(text)) return;
+      // Genie's own voice picked up while it was speaking is not a question.
+      if (isEchoNow(text, heardAt)) return;
+      if (speaking && !INTERRUPT) return; // tap the orb to interrupt instead
+      const justCutIn = Date.now() - yieldedAtRef.current < YIELD_WINDOW_MS;
+      if (busyRef.current && !speaking && !BARGE_IN && !justCutIn) return; // wait for the answer
+      ask(text);
+    },
+    onFallback: () => {
+      // Realtime input cannot start: record and upload instead (see `batchMode`).
+      batchModeRef.current = true;
+      setBatchMode(true);
+    },
+    onError: (message, recoverable, reason) => {
+      if (!voiceOpenRef.current) return message && add({ role: "error", text: message });
+      if (!message) return; // a silent reconnect (the session simply ran its course)
+      // Silence while Genie works or speaks is normal, not a reason to pause the conversation.
+      const occupied = busyRef.current || playingRef.current !== null;
+      if (occupied && (recoverable || reason === "insufficient_audio_activity")) return;
+      setVoiceNotice(message);
+      if (!recoverable) setVoiceHold(true); // do not reopen the mic on its own after a failure
+    },
+  });
+
+  mutedRef.current = muted;
+  playingRef.current = playingId;
+  voiceOpenRef.current = voiceOpen;
+  messagesRef.current = messages;
+  userRef.current = user;
+  // Spoken answers are always played in voice mode; elsewhere "Mute voice" applies.
+  const shouldSpeak = () => voiceOpenRef.current || !mutedRef.current;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CAPTIONS_KEY, captions ? "on" : "off");
+    } catch {
+      // storage unavailable: the choice just is not remembered
+    }
+  }, [captions]);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, status]);
+
+  // Warm up voice input so the first tap on the mic opens it immediately.
+  useEffect(() => {
+    prefetchScribe();
+  }, []);
+
+  // Voice mode is about to need the voice-activity model, so start loading it.
+  useEffect(() => {
+    if (voiceOpen && INTERRUPT) prefetchVoiceActivity();
+  }, [voiceOpen]);
+
+  // Who is signed in. A first-time visitor is offered the sign-up screen; anyone who chose
+  // "Continue as guest" before is not asked again, unless the backend requires sign-in (AUTH_REQUIRED):
+  // then there are no guests and the sign-in card always comes first. If the backend cannot be reached
+  // the app just opens as a guest, and the first question will show the error.
+  useEffect(() => {
+    Promise.all([authMe(), authConfig().catch(() => ({ required: false }))]) // (an older backend has no config)
+      .then(([u, config]) => {
+        setUser(u);
+        setAuthRequired(config.required);
+        if (needsSignIn({ user: u, required: config.required, guestChosen: loadGuest() })) setShowAuth(true);
+      })
+      .catch(() => {})
+      .finally(() => setAuthReady(true));
+    // The server refuses guests when sign-in is required.
+    onUnauthorized(() => {
+      setUser(null);
+      setShowAuth(true);
+    });
+  }, []);
+
+  // The incident editor only exists when the backend has it switched on, for this machine.
+  useEffect(() => {
+    adminStatus()
+      .then((s) => setAdminEnabled(s.enabled))
+      .catch(() => setAdminEnabled(false));
+  }, []);
+
+  const patch = (id, fields) =>
+    setMessages((ms) => ms.map((m) => (m.id === id ? { ...m, ...fields } : m)));
+  const add = (msg) => {
+    const m = { id: nextId++, ...msg };
+    setMessages((ms) => [...ms, m]);
+    return m.id;
+  };
+
+  // The voice of a message. Its audio is kept (audioUrl) so replaying it costs nothing.
+  const answerItem = (id, text, cachedUrl, cachedSpoken) => ({
+    id,
+    text,
+    cachedUrl,
+    cachedSpoken,
+    kind: "answer",
+    onCached: (url, spoken) => patch(id, { audioUrl: url, audioSpoken: spoken }),
+    onError: (message) => patch(id, { audioError: message }),
+  });
+  const stopAudio = () => speech.stop();
+  // Play a message's voice now, replacing whatever is playing (Play voice, replays).
+  const speak = (id, text, cachedUrl, cachedSpoken) =>
+    speech.playNow(answerItem(id, text, cachedUrl, cachedSpoken));
+  // Queue the real answer behind a talker line that is still being spoken. Late talker lines
+  // that have not started are dropped, and an earlier version of the answer is replaced.
+  const speakAnswer = (id, text) =>
+    speech.enqueue(answerItem(id, text), { replace: true, drop: "talker" });
+
+  // The answer being spoken right now, if the clip is one (not a filler line), or null.
+  const speakingAnswerId = () => {
+    const clip = speech.playing;
+    return clip?.kind === "answer" && typeof clip.id === "number" ? clip.id : null;
+  };
+
+  // Stop the voice because the person cut in (talking over it, tapping the orb, or asking something
+  // else). An answer that is cut off is marked, and the model is told when it sees the history.
+  // Returns the id of the answer that was cut off, or null.
+  function interruptSpeech() {
+    const cut = speakingAnswerId();
+    if (cut !== null) patch(cut, { interrupted: true });
+    if (speech.playing) yieldedAtRef.current = Date.now();
+    speech.stop();
+    return cut;
+  }
+
+  async function ask(question) {
+    const cutId = speakingAnswerId();
+    const history = chatHistory(messagesRef.current, cutId); // before this question is added
+    setVoiceNotice("");
+    interruptSpeech(); // a new question ends whatever was still being said
+    yieldedAtRef.current = 0; // this is the question they cut in with; the next one waits its turn
+    abortChatRef.current?.abort(); // and replaces one that is still being answered
+    const controller = new AbortController();
+    abortChatRef.current = controller;
+    const myTurn = ++turnRef.current;
+    const sinceName = sinceNameRef.current;
+    let saidName = false; // Genie spoke the person's name during this turn
+    add({ role: "user", text: question });
+    setStatus("Thinking…");
+    setStreaming(true);
+    let id = null; // the assistant message, created when the first piece of the answer arrives
+    let text = "";
+    let spokenStarted = null; // what has been queued for speech so far, to see if it is all there is
+    const spokenParts = []; // sentences of the answer already queued (sentence streaming)
+    const message = () => {
+      if (id === null) {
+        id = add({ role: "assistant", text: "", spoken: "" });
+        setStatus("");
+      }
+      return id;
+    };
+    try {
+      const res = await chatStream(question, incidentRef.current, history, {
+        voice: voiceOpenRef.current,
+        signal: controller.signal,
+        sinceName,
+        localHour: new Date().getHours(),
+        // The talking agent: a short line to say while the answer is being prepared. It is
+        // spoken and shown as a caption, but is not a chat message.
+        onSay: (kind, line) => {
+          if (!voiceOpenRef.current) return;
+          if (kind === "chat") spokenStarted = line; // small talk: this is the whole reply
+          if (mentionsName(line, userRef.current?.name)) saidName = true;
+          speech.enqueue({ id: "talker", text: line, kind: "talker" });
+        },
+        // The answer's speech starts here, while the written answer is still arriving.
+        onSpoken: (spoken) => {
+          const mid = message();
+          patch(mid, { spoken });
+          if (!shouldSpeak()) return;
+          spokenStarted = spoken;
+          speakAnswer(mid, spoken);
+        },
+        // Sentence streaming: each finished sentence is spoken as it arrives, one after another and
+        // never cutting the one before it off. Only the first sentence drops waiting filler lines.
+        onSpokenPart: (sentence) => {
+          const mid = message();
+          spokenParts.push(sentence);
+          const spoken = spokenParts.join(" ");
+          patch(mid, { spoken });
+          if (!shouldSpeak()) return;
+          spokenStarted = spoken;
+          // Each part is its own clip, so none of them is kept as the message's replayable audio.
+          const clip = { ...answerItem(mid, sentence), onCached: undefined };
+          speech.enqueue(clip, spokenParts.length === 1 ? { drop: "talker" } : {});
+        },
+        onAnswer: (piece) => {
+          text += piece;
+          patch(message(), { text });
+        },
+      });
+      setStatus("");
+      if (mentionsName(res.spoken, userRef.current?.name)) saidName = true;
+      if (res.repeat) {
+        // "Say that again": play the last answer from its saved audio, add nothing to the chat.
+        const last = [...messagesRef.current].reverse().find((m) => m.role === "assistant" && m.spoken);
+        if (last) speak(last.id, last.spoken, last.audioUrl, last.audioSpoken);
+        return;
+      }
+      // Follow-ups stay on this incident until an answer is about something else. Small talk
+      // in between does not change which incident is being discussed.
+      if (res.kind !== "chat") incidentRef.current = res.incident?.number ?? null;
+      const final = {
+        text: res.answer,
+        spoken: res.spoken,
+        sources: res.sources,
+        grounded: res.grounded,
+        incident: res.incident,
+        choices: res.choices,
+      };
+      if (id === null) id = add({ role: "assistant", ...final });
+      else patch(id, final);
+      // Answers that were not streamed, or whose spoken text changed, are spoken now.
+      if (shouldSpeak() && spokenStarted !== res.spoken) speakAnswer(id, res.spoken);
+    } catch (e) {
+      const superseded = turnRef.current !== myTurn;
+      if (!superseded) speech.stop(); // a newer question owns the audio and the status
+      if (id !== null) {
+        const partial = id;
+        setMessages((ms) => ms.filter((m) => m.id !== partial));
+      }
+      if (!superseded) {
+        setStatus("");
+        add({ role: "error", text: e.message });
+        setVoiceNotice(e.message);
+      }
+    } finally {
+      if (turnRef.current === myTurn) {
+        setStreaming(false);
+        sinceNameRef.current = saidName ? 0 : Math.min(sinceName + 1, 99);
+      }
+    }
+  }
+
+  // Start fresh for whoever is using the app now: no earlier chat, no earlier incident, and the
+  // name counts as not used lately.
+  async function resetConversation() {
+    abortChatRef.current?.abort(); // an answer for the previous person must not arrive here
+    turnRef.current++;
+    await closeVoice();
+    setMessages([]);
+    setStatus("");
+    setStreaming(false);
+    incidentRef.current = null;
+    sinceNameRef.current = 99;
+    lastVoiceCloseRef.current = 0;
+    setView("chat");
+  }
+
+  async function onSignedIn(u) {
+    await resetConversation();
+    saveGuest(false);
+    setUser(u);
+    setShowAuth(false);
+  }
+
+  function onGuest() {
+    saveGuest(true);
+    setShowAuth(false);
+  }
+
+  async function signOut() {
+    await apiLogout().catch(() => {}); // the cookie is cleared even if the request is lost
+    await resetConversation();
+    setUser(null);
+    setShowAuth(true);
+  }
+
+  // Record-and-upload path, used when realtime voice input cannot start. There is no pause
+  // detection here, so the person taps the orb when they are done.
+  async function startBatchRecording() {
+    try {
+      await recorder.start();
+      if (!voiceOpenRef.current) await recorder.stop(); // voice mode was closed meanwhile
+    } catch {
+      setVoiceNotice("Microphone access was denied or is unavailable.");
+      setVoiceHold(true);
+    }
+  }
+
+  async function sendRecording() {
+    setStatus("Transcribing…"); // before stopping, so the mic is never seen as idle in between
+    try {
+      const blob = await recorder.stop();
+      await ask(await stt(blob));
+    } catch (e) {
+      setStatus("");
+      setVoiceNotice(e.message);
+    }
+  }
+
+  // Open the microphone. With realtime input this happens once per voice conversation; the same
+  // session then serves every question.
+  async function listen() {
+    if (voiceStartingRef.current) return;
+    voiceStartingRef.current = true;
+    try {
+      if (batchModeRef.current) {
+        // One recorded turn, then realtime gets another chance on the next idle moment.
+        batchModeRef.current = false;
+        setBatchMode(false);
+        if (voiceOpenRef.current) await startBatchRecording();
+        return;
+      }
+      await scribe.start();
+      prefetchScribe(); // the token is single-use, so have the next session's ready
+    } catch {
+      batchModeRef.current = true;
+      setBatchMode(true);
+    } finally {
+      voiceStartingRef.current = false;
+    }
+  }
+
+  // Open voice mode. Genie greets first, for the time of day and by name when signed in, unless
+  // voice mode was only just closed. The mic stays closed until the greeting has been said.
+  async function openVoice() {
+    stopAudio();
+    setVoiceNotice("");
+    setVoiceHold(false);
+    setVoiceFrom(nextId);
+    voiceOpenRef.current = true;
+    setVoiceOpen(true);
+    if (Date.now() - lastVoiceCloseRef.current < GREETING_COOLDOWN_MS) return;
+
+    setVoiceGreeting(true);
+    const controller = new AbortController();
+    greetingAbortRef.current = controller;
+    const timer = setTimeout(() => controller.abort(), GREETING_WAIT_MS);
+    try {
+      const text = await greeting(new Date().getHours(), controller.signal);
+      if (!voiceOpenRef.current) return; // closed while it was loading
+      if (mentionsName(text, userRef.current?.name)) sinceNameRef.current = 0;
+      const kept = greetingAudioRef.current;
+      speech.enqueue({
+        id: "talker",
+        text,
+        kind: "talker",
+        cachedUrl: kept?.text === text ? kept.url : undefined,
+        cachedSpoken: kept?.text === text ? kept.spokenText : undefined,
+        onCached: (url, spokenText) => {
+          greetingAudioRef.current = { text, url, spokenText };
+        },
+      });
+    } catch {
+      // no greeting this time: the conversation simply starts
+    } finally {
+      clearTimeout(timer);
+      setVoiceGreeting(false);
+    }
+  }
+
+  async function closeVoice() {
+    voiceOpenRef.current = false;
+    endDuck(false);
+    batchModeRef.current = false;
+    setBatchMode(false);
+    lastVoiceCloseRef.current = Date.now();
+    greetingAbortRef.current?.abort();
+    setVoiceGreeting(false);
+    setVoiceOpen(false);
+    scribe.cancel();
+    stopAudio();
+    if (recorder.recording) await recorder.stop();
+  }
+
+  function toggleVoiceMic() {
+    if (voiceHold) {
+      setVoiceNotice("");
+      setVoiceHold(false);
+    } else {
+      setVoiceHold(true);
+      scribe.cancel();
+      if (recorder.recording) recorder.stop();
+    }
+  }
+
+  // The microphone opens once when voice mode opens (after the greeting is queued) and stays open
+  // until voice mode closes, the mic is muted or the connection fails. It does not depend on
+  // whether Genie is speaking or working: what a transcript means is decided in `onCommitted`.
+  // In record-and-upload mode the mic must not record Genie, so it waits until Genie is quiet.
+  const working = !!status || streaming;
+  busyRef.current = working;
+  const speakingNow = playingId !== null;
+  const batchWait = batchMode && (speakingNow || working);
+  useEffect(() => {
+    if (!voiceOpen || voiceHold || voiceGreeting) return;
+    if (scribe.listening || recorder.recording || batchWait) return;
+    listen();
+  }, [voiceOpen, voiceHold, voiceGreeting, scribe.listening, recorder.recording, batchWait]);
+
+  // With VITE_VOICE_INTERRUPT=false Genie must not hear itself, so the mic stays connected but
+  // sends silence while a clip is playing.
+  useEffect(() => {
+    if (!INTERRUPT) scribe.setMicMuted(speakingNow);
+  }, [speakingNow, scribe.ready]);
+
+  // What is being said, for telling Genie's own voice from the person's. Each clip (a talker line,
+  // the greeting or an answer) is kept with the text that was really synthesized, which differs
+  // from the written text ("P1" and "3" are spoken as words), and with when it ended.
+  useEffect(() => {
+    const item = speech.playing;
+    const now = Date.now();
+    const ended = spokenRef.current.map((s) =>
+      s.item !== item && s.at === null ? { ...s, at: now } : s,
+    );
+    if (!item) {
+      spokenRef.current = ended;
+      return;
+    }
+    const text = speech.spokenText || item.text; // raw text only until the real one is known
+    spokenRef.current = [
+      { item, text, at: null },
+      ...ended.filter((s) => s.item !== item),
+    ].slice(0, 6);
+  }, [speech.playing, speech.spokenText]);
+
+  // Genie gets quieter as soon as the person seems to be talking over it, and stays quiet until a
+  // transcript confirms it (then the voice stops) or the doubt is cleared (then the volume returns).
+  function endDuck(restore = true) {
+    clearTimeout(duckTimerRef.current);
+    duckTimerRef.current = null;
+    if (restore) speech.duck(false);
+  }
+  function onPersonSpeaking() {
+    if (!INTERRUPT) return;
+    const audibleFor = speech.playingFor();
+    if (audibleFor === null || audibleFor < DUCK_AFTER_MS) return;
+    speech.duck(true);
+    clearTimeout(duckTimerRef.current);
+    duckTimerRef.current = setTimeout(endDuck, CONFIRM_MS);
+  }
+  useVoiceActivity({
+    enabled: voiceOpen && !voiceHold && INTERRUPT && scribe.ready,
+    strict: speakingNow,
+    getTrack: scribe.micTrack,
+    onSpeechStart: onPersonSpeaking,
+    // Speech ended without a transcript confirming it: a cough or an echo, Genie carries on.
+    onSpeechEnd: () => duckTimerRef.current && endDuck(),
+  });
+
+  // The person starts talking over Genie: stop the voice. The same microphone session carries on,
+  // so what they were saying becomes their next question.
+  useEffect(() => {
+    if (!scribe.partial) {
+      utteranceStartRef.current = null;
+      return;
+    }
+    utteranceStartRef.current ??= Date.now();
+    if (!INTERRUPT || !speakingNow || !hasWords(scribe.partial)) return;
+    if (isEchoNow(scribe.partial)) return;
+    endDuck(false); // confirmed: stopping resets the volume
+    interruptSpeech();
+  }, [scribe.partial]);
+
+  // What Genie is doing decides the phase, not whether the mic is open (it always is).
+  let phase = null;
+  if (voiceOpen) {
+    if (speakingNow) phase = "speaking";
+    else if (working) phase = "thinking";
+    else if (voiceHold) phase = "paused";
+    else if (recorder.recording) phase = "listening"; // record-and-upload fallback
+    else if (!scribe.ready) phase = "connecting";
+    else phase = "listening";
+  }
+
+  function onOrb() {
+    if (phase === "listening") {
+      if (scribe.listening) scribe.stop();
+      else sendRecording();
+    } else if (phase === "speaking") {
+      // Skip a filler line but still hear the answer; interrupt the answer itself otherwise.
+      // Either way the mic opens as soon as nothing is left to say.
+      if (speech.playing?.kind === "talker") speech.skipTalker();
+      else interruptSpeech();
+    } else if (phase === "paused") {
+      toggleVoiceMic();
+    }
+  }
+
+  // Captions: what the person is saying now, or the last exchange.
+  const session = messages.filter((m) => m.id >= voiceFrom); // this voice session only
+  const lastUser = [...session].reverse().find((m) => m.role === "user");
+  const lastAssistant = [...session].reverse().find((m) => m.role === "assistant");
+  const answered = lastAssistant && lastUser && lastAssistant.id > lastUser.id ? lastAssistant : null;
+  // The live transcript shows whenever the person's talking would count: while Genie speaks only
+  // if interrupting is on, and while it works only if changing the question is. Genie's own voice
+  // leaking into the mic is not shown.
+  const hearing =
+    phase === "speaking"
+      ? INTERRUPT && hasWords(scribe.partial) && !isEchoNow(scribe.partial)
+      : phase === "thinking"
+        ? BARGE_IN
+        : phase === "listening";
+  const userLine = (hearing && scribe.partial) || (phase === "listening" ? "" : lastUser?.text || "");
+  // While Genie speaks the caption is the clip being played (a filler line, then the answer).
+  const genieLine =
+    phase === "speaking"
+      ? speech.playing?.text || ""
+      : phase === "listening" || phase === "connecting"
+        ? ""
+        : answered?.spoken || "";
+
+  if (!authReady) return <div className="splash">Loading…</div>;
+
+  return (
+    <div className={`app${voiceOpen && splitScreen ? " with-voice" : ""}`}>
+      <header>
+        <h1>Voice AI Genie</h1>
+        <div className="header-actions">
+          {user ? (
+            // Everything that belongs to the account is in one menu: edit incidents and sign out.
+            <UserMenu
+              name={user.name}
+              canEditIncidents={adminEnabled && view === "chat"}
+              onEditIncidents={() => setView("admin")}
+              onSignOut={signOut}
+            />
+          ) : (
+            <>
+              {adminEnabled && view === "chat" && (
+                <button type="button" className="link" onClick={() => setView("admin")}>
+                  Edit incidents
+                </button>
+              )}
+              <button type="button" className="link" onClick={() => setShowAuth(true)}>
+                Sign in
+              </button>
+            </>
+          )}
+          <label className="mute">
+            <input type="checkbox" checked={muted} onChange={(e) => setMuted(e.target.checked)} />
+            Mute voice
+          </label>
+        </div>
+      </header>
+
+      {view === "admin" ? (
+        <IncidentAdmin
+          onClose={() => setView("chat")}
+          onAsk={(question) => {
+            setView("chat");
+            ask(question);
+          }}
+        />
+      ) : (
+        <>
+      <main>
+        {messages.length === 0 && (
+          <div className="empty">
+            <p>Ask a question by typing, or have a spoken conversation. Answers come from the knowledge base, or from live incident data when you ask about an incident.</p>
+            {!voiceOpen && (
+              <button type="button" className="talk-cta" onClick={openVoice}>
+                Start a voice conversation
+              </button>
+            )}
+            <div className="examples">
+              {EXAMPLES.map((q) => (
+                <button key={q} type="button" disabled={!!status || streaming} onClick={() => ask(q)}>
+                  {q}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {messages.map((m) => (
+          <MessageBubble
+            key={m.id}
+            message={m}
+            playing={playingId === m.id}
+            onPlay={() => speak(m.id, m.spoken, m.audioUrl, m.audioSpoken)}
+            onStop={interruptSpeech}
+          />
+        ))}
+        {status && <div className="status">{status}</div>}
+        <div ref={bottomRef} />
+      </main>
+
+      <Composer
+        busy={!!status || streaming}
+        voiceOpen={voiceOpen}
+        onSend={ask}
+        onOpenVoice={openVoice}
+      />
+        </>
+      )}
+
+      {voiceOpen && (
+        <VoiceOverlay
+          phase={phase}
+          batch={recorder.recording}
+          interruptible={INTERRUPT && scribe.ready}
+          changeable={BARGE_IN && scribe.ready}
+          userLine={userLine}
+          genieLine={genieLine}
+          split={splitScreen}
+          incident={answered?.incident}
+          // Beside the chat the list is already on screen, so the panel does not repeat it.
+          choices={splitScreen ? undefined : answered?.choices}
+          notice={voiceNotice}
+          captions={captions}
+          micOn={!voiceHold}
+          onToggleCaptions={() => setCaptions((c) => !c)}
+          onToggleMic={toggleVoiceMic}
+          onOrb={onOrb}
+          onClose={closeVoice}
+        />
+      )}
+
+      {showAuth && (
+        <AuthScreen
+          onSignedIn={onSignedIn}
+          // With AUTH_REQUIRED there are no guests, so no way to continue as one.
+          onGuest={guestsAllowed(authRequired) ? onGuest : undefined}
+          // Someone who came here from the chat can go back; a first-time visitor picks a way in.
+          onClose={
+            canDismissSignIn({ user, required: authRequired, guestChosen: loadGuest() })
+              ? () => setShowAuth(false)
+              : undefined
+          }
+        />
+      )}
+    </div>
+  );
+}

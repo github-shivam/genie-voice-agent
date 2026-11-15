@@ -1,0 +1,14 @@
+{
+  "metadataAttributes": {
+    "doc_id": "voiceai-08",
+    "title": "Voice AI FAQ and Troubleshooting",
+    "description": "Short Q&A on voice AI, troubleshooting table and quick-reference settings",
+    "category": "faq",
+    "topics": ["faq", "troubleshooting", "settings", "best practices"],
+    "language": "en",
+    "version": "1.0",
+    "page_count": 5,
+    "has_images": false,
+    "created": "2026-10-26"
+  }
+}

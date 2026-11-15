@@ -1,0 +1,14 @@
+{
+  "metadataAttributes": {
+    "doc_id": "voiceai-04",
+    "title": "Conversational Voice Agents and Latency",
+    "description": "Latency budget, turn-taking, barge-in, dialogue design, error handling and quality metrics",
+    "category": "voice-agents",
+    "topics": ["latency", "turn-taking", "barge-in", "dialogue", "webrtc"],
+    "language": "en",
+    "version": "1.0",
+    "page_count": 4,
+    "has_images": true,
+    "created": "2026-10-26"
+  }
+}

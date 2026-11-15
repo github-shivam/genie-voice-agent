@@ -1,0 +1,14 @@
+{
+  "metadataAttributes": {
+    "doc_id": "voiceai-06",
+    "title": "Voice AI Use Cases",
+    "description": "Industry use cases, example conversations, first-POC guidance, success measures and human handoff",
+    "category": "use-cases",
+    "topics": ["use cases", "industries", "poc", "handoff", "examples"],
+    "language": "en",
+    "version": "1.0",
+    "page_count": 3,
+    "has_images": true,
+    "created": "2026-10-26"
+  }
+}

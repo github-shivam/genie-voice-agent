@@ -1,0 +1,14 @@
+{
+  "metadataAttributes": {
+    "doc_id": "voiceai-02",
+    "title": "Speech-to-Text (ASR) Guide",
+    "description": "How speech recognition works, WER, streaming vs batch, accuracy factors and improvements",
+    "category": "speech-recognition",
+    "topics": ["asr", "stt", "wer", "streaming", "vocabulary"],
+    "language": "en",
+    "version": "1.0",
+    "page_count": 4,
+    "has_images": true,
+    "created": "2026-10-26"
+  }
+}

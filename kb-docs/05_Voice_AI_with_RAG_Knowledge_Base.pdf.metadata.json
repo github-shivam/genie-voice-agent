@@ -1,0 +1,14 @@
+{
+  "metadataAttributes": {
+    "doc_id": "voiceai-05",
+    "title": "Voice AI with a RAG Knowledge Base",
+    "description": "PDF ingestion, chunking, embeddings, retrieval, grounded spoken prompts, evaluation and failure modes",
+    "category": "rag",
+    "topics": ["rag", "chunking", "embeddings", "retrieval", "evaluation"],
+    "language": "en",
+    "version": "1.0",
+    "page_count": 5,
+    "has_images": true,
+    "created": "2026-10-26"
+  }
+}

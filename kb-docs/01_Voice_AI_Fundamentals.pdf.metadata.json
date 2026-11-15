@@ -1,0 +1,14 @@
+{
+  "metadataAttributes": {
+    "doc_id": "voiceai-01",
+    "title": "Voice AI Fundamentals",
+    "description": "What voice AI is, how the STT-LLM-TTS pipeline works, architecture options and glossary",
+    "category": "fundamentals",
+    "topics": ["voice ai", "pipeline", "asr", "tts", "glossary"],
+    "language": "en",
+    "version": "1.0",
+    "page_count": 4,
+    "has_images": true,
+    "created": "2026-10-26"
+  }
+}

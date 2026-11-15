@@ -1,0 +1,29 @@
+[
+  {"incident": "INC0010001", "sys_created_on": "@-3100m", "sys_created_by": "priya.nair", "value": "Picked up. Auth service latency is high only for the EU region."},
+  {"incident": "INC0010001", "sys_created_on": "@-2700m", "sys_created_by": "priya.nair", "value": "Connection pool on the EU auth service is exhausted during peak. Raising the limit."},
+  {"incident": "INC0010001", "sys_created_on": "@-2400m", "sys_created_by": "priya.nair", "value": "Pool size increased from 50 to 150. Latency dropped from 22 seconds to 1.5 seconds."},
+  {"incident": "INC0010001", "sys_created_on": "@-1700m", "sys_created_by": "priya.nair", "value": "Monitored overnight with no recurrence. Moving to Resolved."},
+
+  {"incident": "INC0010002", "sys_created_on": "@-145m", "sys_created_by": "sofia.alvarez", "value": "Major incident bridge opened. Initial impact: about 40% of card checkouts are failing with 503."},
+  {"incident": "INC0010002", "sys_created_on": "@-140m", "sys_created_by": "sofia.alvarez", "element": "comments", "value": "We are aware that some card payments are failing and are working to restore service."},
+  {"incident": "INC0010002", "sys_created_on": "@-130m", "sys_created_by": "marcus.lee", "value": "Payments-L2 confirms the error spike started right after the 13:40 UTC deploy of payments-api v4.12."},
+  {"incident": "INC0010002", "sys_created_on": "@-110m", "sys_created_by": "marcus.lee", "value": "Platform-Engineering joined the bridge. The auto-scaling group was at its maximum, so 4 nodes were added. Error rate down from 40% to 25%."},
+  {"incident": "INC0010002", "sys_created_on": "@-80m", "sys_created_by": "marcus.lee", "value": "Decision made to roll back payments-api to v4.11. Emergency change CHG0030411 raised."},
+  {"incident": "INC0010002", "sys_created_on": "@-45m", "sys_created_by": "marcus.lee", "value": "Rollback is 60% complete. Error rate is now 8%. Database-Ops is monitoring connection pool saturation."},
+  {"incident": "INC0010002", "sys_created_on": "@-12m", "sys_created_by": "marcus.lee", "value": "Rollback complete. Error rate is 1.2% and falling. Monitoring for 30 minutes before moving to Resolved."},
+
+  {"incident": "INC0010003", "sys_created_on": "@-295m", "sys_created_by": "omar.haddad", "value": "Order sync jobs have been failing with timeouts since 07:15 UTC. About 120 orders are stuck in the queue."},
+  {"incident": "INC0010003", "sys_created_on": "@-270m", "sys_created_by": "hannah.brooks", "value": "Integration-Support restarted the sync workers. Failures resumed within 10 minutes."},
+  {"incident": "INC0010003", "sys_created_on": "@-210m", "sys_created_by": "hannah.brooks", "value": "Root cause suspected in the warehouse vendor API gateway: responses are taking over 30 seconds."},
+  {"incident": "INC0010003", "sys_created_on": "@-180m", "sys_created_by": "hannah.brooks", "value": "Vendor ticket VND-88231 opened with the warehouse vendor as a P1. Awaiting their engineering response."},
+  {"incident": "INC0010003", "sys_created_on": "@-90m", "sys_created_by": "hannah.brooks", "value": "Waiting on the solution architect for Order Management to approve a temporary batch-mode workaround. The architect is on leave until tomorrow and a backup has been requested."},
+  {"incident": "INC0010003", "sys_created_on": "@-20m", "sys_created_by": "hannah.brooks", "value": "No backup architect assigned yet. Escalated to the Engineering Manager. Orders are still queued, and Ops-Support has started processing them manually."},
+
+  {"incident": "INC0010004", "sys_created_on": "@-195m", "sys_created_by": "laura.chen", "value": "Major incident declared. VPN gateways in two regions are rejecting new sessions."},
+  {"incident": "INC0010004", "sys_created_on": "@-185m", "sys_created_by": "kenji.watanabe", "value": "Network-Ops found the gateway certificates expired at 05:00 UTC. Renewal started."},
+  {"incident": "INC0010004", "sys_created_on": "@-150m", "sys_created_by": "kenji.watanabe", "value": "Security-Ops must approve emergency certificate issuance per policy. Approval request sent."},
+  {"incident": "INC0010004", "sys_created_on": "@-120m", "sys_created_by": "kenji.watanabe", "value": "Waiting on Security-Ops approval for the certificate. No response yet. On-call has been paged."},
+  {"incident": "INC0010004", "sys_created_on": "@-95m", "sys_created_by": "kenji.watanabe", "value": "Security-Ops approved. The new certificate is installed on region 1 gateways and sessions are recovering."},
+  {"incident": "INC0010004", "sys_created_on": "@-60m", "sys_created_by": "kenji.watanabe", "value": "Region 2 is blocked: Identity-Team needs to re-sync the RADIUS trust store before the new certificate can be deployed. Task TASK0040211 assigned to Identity-Team."},
+  {"incident": "INC0010004", "sys_created_on": "@-25m", "sys_created_by": "kenji.watanabe", "value": "Identity-Team is working on the trust store re-sync, ETA 30 minutes. Region 2 users still cannot connect."}
+]

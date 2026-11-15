@@ -1,0 +1,399 @@
+import json
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import llm, main, personalize, talker, turn
+from app.config import Settings
+from app.conversation import conversation as chat_history
+from app.prompts import CANNED_ACKS, CHAT_REPLIES
+from app.schemas import ChatResponse, HistoryTurn
+from app.talker import Talker, TalkerTurn
+
+HISTORY = [
+    HistoryTurn(role="user", text="How does speech to text work?"),
+    HistoryTurn(role="assistant", text="It turns audio into text."),
+]
+
+
+class FakeClient:
+    def __init__(self, tool_input=None, content=None):
+        self.tool_input, self.content, self.kwargs = tool_input, content, None
+
+    def converse(self, **kwargs):
+        self.kwargs = kwargs
+        content = self.content
+        if content is None:
+            content = [{"toolUse": {"name": "talk", "input": self.tool_input}}]
+        return {"output": {"message": {"content": content}}}
+
+
+def _model(monkeypatch, **kw):
+    fake = FakeClient(**kw)
+    monkeypatch.setattr(talker, "_client", lambda: fake)
+    return fake
+
+
+# --- the model call -----------------------------------------------------------------------
+
+
+def test_classify_turn_uses_a_forced_tool_and_no_temperature(monkeypatch):
+    fake = _model(monkeypatch, tool_input={"category": "question", "ack": "Sure, checking."})
+    turn_ = talker.classify_turn("how does tts work?", "INC0010002")
+    assert turn_ == TalkerTurn("question", "Sure, checking.")
+    assert fake.kwargs["toolConfig"]["toolChoice"] == {"tool": {"name": "talk"}}
+    assert "temperature" not in fake.kwargs["inferenceConfig"]
+    text = fake.kwargs["messages"][0]["content"][0]["text"]
+    assert "Previous incident discussed: INC0010002" in text and "Message: how does tts work?" in text
+
+
+def test_classify_turn_sees_the_conversation(monkeypatch):
+    fake = _model(monkeypatch, tool_input={"category": "repeat"})
+    with chat_history(HISTORY):
+        talker.classify_turn("say that again")
+    assert "Conversation so far:\nUser: How does speech to text work?" in (
+        fake.kwargs["messages"][0]["content"][0]["text"]
+    )
+
+
+@pytest.mark.parametrize(
+    "tool_input, content",
+    [({"category": "weather"}, None), ({}, None), (None, [{"text": "free text"}])],
+)
+def test_classify_turn_unusable_answers_return_none(monkeypatch, tool_input, content):
+    _model(monkeypatch, tool_input=tool_input, content=content)
+    assert talker.classify_turn("q") is None
+
+
+def test_classify_turn_is_off_without_a_model_id(monkeypatch):
+    monkeypatch.setattr(talker, "get_settings", lambda: Settings(_env_file=None, talker_model_id=""))
+    monkeypatch.setattr(talker, "_client", lambda: pytest.fail("model must not be called"))
+    assert talker.classify_turn("q") is None
+
+
+# --- what the talker is allowed to say ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("  Sure,   let me check. ", "Sure, let me check."),
+        ("Okay, checking on the payments issue.", "Okay, checking on the payments issue."),
+        ("", ""),
+        ("It is resolved already.", "It is resolved already."),  # wording is the prompt's job
+        ("Checking INC0010002 for you.", ""),  # digits could be details
+        ("Sure, " + "very " * 14 + "slowly.", ""),  # too long
+        ("**Sure**, checking.", ""),  # markdown is not speech
+        ("line one\n# heading", ""),
+    ],
+)
+def test_clean_ack(text, expected):
+    assert talker.clean_ack(text) == expected
+
+
+def test_canned_ack_is_stable_per_question_and_from_the_list():
+    assert talker.canned_ack("how does tts work?") == talker.canned_ack("how does tts work?")
+    assert {talker.canned_ack(f"question {i}") for i in range(50)} <= set(CANNED_ACKS)
+    assert len({talker.canned_ack(f"question {i}") for i in range(50)}) > 1
+
+
+def test_small_talk_is_canned_never_model_text():
+    guest = personalize.Address(None, hour=10)
+    for category in ("greeting", "thanks", "goodbye", "capabilities"):
+        res = talker.chat_response(category, guest)
+        assert res.answer == res.spoken and res.answer
+        assert (res.kind, res.grounded, res.repeat) == ("chat", False, False)
+    assert talker.chat_response("thanks", guest).spoken == CHAT_REPLIES["thanks"]
+    assert talker.chat_response("capabilities", guest).spoken == CHAT_REPLIES["capabilities"]
+    repeat = talker.chat_response("repeat")
+    assert repeat.repeat is True and repeat.kind == "chat" and repeat.spoken == ""
+
+
+# --- the talker for one turn --------------------------------------------------------------
+
+
+class Clock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def agent():
+    state, events, clock = turn.TurnState(), [], Clock()
+    state.finished.set()  # nothing to wait for, so the "still working" loop returns at once
+    address = personalize.Address(None, hour=10)  # a guest, in the morning
+    return Talker(state, events.append, clock, address=address), state, events, clock
+
+
+def _classify(monkeypatch, result):
+    def fake(question, previous, name=""):
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(talker, "classify_turn", fake)
+
+
+def test_question_gets_the_models_acknowledgement(agent, monkeypatch):
+    t, state, events, _ = agent
+    _classify(monkeypatch, TalkerTurn("question", "Okay, checking on that."))
+    t.run("what is stt?", None)
+    assert events == [{"type": "say", "kind": "ack", "text": "Okay, checking on that."}]
+    assert state.owner is None  # the worker still answers
+
+
+@pytest.mark.parametrize(
+    "result", [None, RuntimeError("bedrock down"), TalkerTurn("question", "Checking INC0010002.")]
+)
+def test_unusable_or_failed_model_falls_back_to_a_canned_acknowledgement(agent, monkeypatch, result):
+    t, _, events, _ = agent
+    _classify(monkeypatch, result)
+    t.run("what is stt?", None)
+    assert [e["text"] for e in events] == [talker.canned_ack("what is stt?")]
+
+
+def test_nothing_is_said_once_the_worker_has_the_turn(agent, monkeypatch):
+    t, state, events, _ = agent
+    state.claim("worker")
+    _classify(monkeypatch, TalkerTurn("question", "Sure."))
+    t.run("q", None)
+    assert events == []
+
+
+def test_a_very_late_acknowledgement_is_dropped(agent, monkeypatch):
+    t, state, events, _ = agent
+    state.started -= talker.MAX_ACK_DELAY_SECS + 1
+    _classify(monkeypatch, TalkerTurn("question", "Sure."))
+    t.run("q", None)
+    assert events == []
+
+
+@pytest.mark.parametrize("category", ["greeting", "thanks", "goodbye", "capabilities"])
+def test_small_talk_is_answered_by_the_talker_and_cancels_the_worker(agent, monkeypatch, category):
+    t, state, events, _ = agent
+    _classify(monkeypatch, TalkerTurn(category))
+    t.run("hello", None)
+    assert [e["type"] for e in events] == ["say", "done"]
+    expected = talker.chat_response(category, personalize.Address(None, hour=10)).spoken
+    assert events[0] == {"type": "say", "kind": "chat", "text": expected}
+    assert events[1]["response"]["kind"] == "chat"
+    assert state.owner == "talker" and state.cancelled.is_set()
+    assert state.claim("worker") is False
+
+
+def test_small_talk_loses_when_the_worker_answered_first(agent, monkeypatch):
+    t, state, events, _ = agent
+    state.claim("worker")
+    _classify(monkeypatch, TalkerTurn("thanks"))
+    t.run("thanks", None)
+    assert events == [] and state.owner == "worker"
+
+
+def test_repeat_replays_without_saying_anything_new(agent, monkeypatch):
+    t, _, events, _ = agent
+    _classify(monkeypatch, TalkerTurn("repeat"))
+    with chat_history(HISTORY):
+        t.run("say that again", None)
+    assert [e["type"] for e in events] == ["done"]
+    assert events[0]["response"]["repeat"] is True
+
+
+def test_repeat_with_nothing_to_repeat_is_treated_as_a_question(agent, monkeypatch):
+    t, state, events, _ = agent
+    _classify(monkeypatch, TalkerTurn("repeat"))
+    t.run("say that again", None)
+    assert [e["kind"] for e in events] == ["ack"] and state.owner is None
+
+
+def test_progress_is_spoken_only_after_a_long_quiet_gap_and_not_too_often(agent):
+    t, state, events, clock = agent
+    t.progress("searching_kb")  # right at the start: the turn is still quick
+    assert events == []
+    clock.now = talker.MIN_GAP_SECS + 0.1
+    t.progress("drafting")
+    clock.now += 1
+    t.progress("drafting")  # too soon after the last line
+    clock.now += talker.MIN_GAP_SECS
+    t.progress("reading_incident")
+    clock.now += talker.MIN_GAP_SECS
+    t.progress("searching_kb")  # over the cap
+    t.progress("unknown_code")
+    assert [e["kind"] for e in events] == ["progress", "progress"]
+    assert events[0]["text"] == "Got it, putting the answer together."
+
+
+def test_no_progress_after_the_answer_started(agent):
+    t, state, events, clock = agent
+    clock.now = 60
+    state.claim("worker")
+    t.progress("drafting")
+    assert events == []
+
+
+def test_an_abandoned_turn_makes_the_talker_stop_talking(agent, monkeypatch):
+    t, state, events, clock = agent
+    clock.now = 60
+    state.abandon()  # the browser closed the stream
+    t.progress("drafting")
+    assert t._say("ack", "Sure.") is False
+    _classify(monkeypatch, TalkerTurn("greeting"))
+    t.run("hello", None)  # does not even call the model
+    assert events == [] and state.owner is None
+
+
+def test_abandoning_wakes_a_talker_that_is_waiting_to_reassure():
+    state, events = turn.TurnState(), []
+    t = Talker(state, events.append)
+    state.abandon()
+    started = time.monotonic()
+    t._wait_and_reassure()
+    assert events == [] and time.monotonic() - started < 1
+
+
+def test_still_working_lines_follow_the_wait(agent, monkeypatch):
+    t, state, events, clock = agent
+    state.finished.clear()
+    monkeypatch.setattr(talker, "WAITING_AT_SECS", (0.0, 0.0))  # both thresholds already passed
+    clock.now = 100
+    t._wait_and_reassure()
+    assert [(e["kind"], e["text"]) for e in events] == [
+        ("waiting", talker.WAITING_LINES[0]),
+    ]  # the second is too close to the first
+    clock.now = 200  # a long quiet gap later, the first threshold speaks again
+    t._wait_and_reassure()
+    assert [e["kind"] for e in events] == ["waiting", "waiting"]
+
+
+def test_still_working_stops_when_the_turn_finishes():
+    state, events = turn.TurnState(), []
+    t = Talker(state, events.append)
+    state.finished.set()
+    started = time.monotonic()
+    t._wait_and_reassure()
+    assert events == [] and time.monotonic() - started < 1
+
+
+def test_a_talker_failure_never_escapes(agent, monkeypatch):
+    t, _, events, _ = agent
+    _classify(monkeypatch, TalkerTurn("question", "Sure."))
+    monkeypatch.setattr(t, "_say", lambda *a: (_ for _ in ()).throw(RuntimeError("boom")))
+    t.run("q", None)  # must not raise
+    assert events == []
+
+
+# --- on the stream ------------------------------------------------------------------------
+
+
+def _lines(res):
+    return [json.loads(line) for line in res.text.splitlines()]
+
+
+def _post(body):
+    return TestClient(main.app).post("/api/chat/stream", json=body)
+
+
+def _slow_worker(monkeypatch, delay=0.3, notify=None):
+    """A worker that takes `delay` seconds, then speaks and answers."""
+
+    def fake(question, context):
+        time.sleep(delay)
+        for code in notify or []:
+            llm.notify("progress", code)
+        turn.checkpoint()
+        llm._listener.get()("spoken", "The answer.")
+        return ChatResponse(answer="The answer.", spoken="The answer.", grounded=True, sources=[])
+
+    monkeypatch.setattr(main, "run_chat", fake)
+
+
+def test_voice_turn_says_an_acknowledgement_before_the_answer(monkeypatch):
+    _classify(monkeypatch, TalkerTurn("question", "Sure, checking."))
+    _slow_worker(monkeypatch)
+    events = _lines(_post({"message": "what is stt?", "voice": True}))
+    assert [e["type"] for e in events] == ["say", "spoken", "done"]
+    assert events[0] == {"type": "say", "kind": "ack", "text": "Sure, checking."}
+
+
+def test_a_late_acknowledgement_never_follows_the_answer(monkeypatch):
+    def slow_classify(question, previous, name=""):
+        time.sleep(0.3)
+        return TalkerTurn("question", "Sure, checking.")
+
+    monkeypatch.setattr(talker, "classify_turn", slow_classify)
+    _slow_worker(monkeypatch, delay=0)
+    events = _lines(_post({"message": "what is stt?", "voice": True}))
+    assert [e["type"] for e in events] == ["spoken", "done"]
+
+
+def test_small_talk_is_handled_by_the_talker_alone(monkeypatch):
+    _classify(monkeypatch, TalkerTurn("thanks"))
+    _slow_worker(monkeypatch)
+    events = _lines(_post({"message": "thanks!", "voice": True}))
+    assert [e["type"] for e in events] == ["say", "done"]
+    assert events[1]["response"]["kind"] == "chat"
+    assert events[1]["response"]["answer"] == CHAT_REPLIES["thanks"]
+
+
+def test_the_worker_is_stopped_at_its_next_checkpoint_after_small_talk(monkeypatch):
+    _classify(monkeypatch, TalkerTurn("thanks"))
+    reached = []
+
+    def worker(question, context):
+        time.sleep(0.3)
+        turn.checkpoint()
+        reached.append("after checkpoint")  # must not happen
+        return ChatResponse(answer="x", spoken="x", grounded=False, sources=[])
+
+    monkeypatch.setattr(main, "run_chat", worker)
+    _post({"message": "thanks!", "voice": True})
+    assert reached == []
+
+
+def test_text_requests_never_involve_the_talker(monkeypatch):
+    monkeypatch.setattr(talker, "classify_turn", lambda *a: pytest.fail("talker must not run"))
+    _slow_worker(monkeypatch, delay=0)
+    events = _lines(_post({"message": "what is stt?"}))
+    assert [e["type"] for e in events] == ["spoken", "done"]
+
+
+def test_the_talker_can_be_switched_off(monkeypatch):
+    monkeypatch.setattr(main, "get_settings", lambda: Settings(_env_file=None, talker_enabled=False))
+    monkeypatch.setattr(talker, "classify_turn", lambda *a: pytest.fail("talker must not run"))
+    _slow_worker(monkeypatch, delay=0)
+    events = _lines(_post({"message": "what is stt?", "voice": True}))
+    assert [e["type"] for e in events] == ["spoken", "done"]
+
+
+def test_a_broken_talker_does_not_affect_the_answer(monkeypatch):
+    _classify(monkeypatch, RuntimeError("bedrock down"))
+    monkeypatch.setattr(talker, "canned_ack", lambda *a: (_ for _ in ()).throw(RuntimeError("boom")))
+    _slow_worker(monkeypatch, delay=0.1)
+    events = _lines(_post({"message": "what is stt?", "voice": True}))
+    assert [e["type"] for e in events] == ["spoken", "done"]
+    assert events[-1]["response"]["answer"] == "The answer."
+
+
+def test_progress_from_the_worker_is_narrated_on_a_long_wait(monkeypatch):
+    monkeypatch.setattr(talker, "MIN_GAP_SECS", 0.0)
+    _classify(monkeypatch, TalkerTurn("question", "Sure."))
+    _slow_worker(monkeypatch, notify=["drafting"])
+    events = _lines(_post({"message": "what is stt?", "voice": True}))
+    assert [(e.get("kind")) for e in events if e["type"] == "say"] == ["ack", "progress"]
+
+
+def test_worker_errors_still_reach_the_client_with_the_talker_running(monkeypatch):
+    from app.incident_sources import IncidentSourceError
+
+    _classify(monkeypatch, TalkerTurn("question", "Sure."))
+
+    def boom(*args):
+        time.sleep(0.2)
+        raise IncidentSourceError("down", 503)
+
+    monkeypatch.setattr(main, "run_chat", boom)
+    events = _lines(_post({"message": "latest on INC0010002", "voice": True}))
+    assert events[-1]["type"] == "error" and events[-1]["status"] == 503

@@ -1,0 +1,14 @@
+{
+  "metadataAttributes": {
+    "doc_id": "voiceai-03",
+    "title": "Text-to-Speech (TTS) Guide",
+    "description": "How neural speech synthesis works, SSML, spoken-style answers, streaming TTS and engine selection",
+    "category": "speech-synthesis",
+    "topics": ["tts", "ssml", "voice", "streaming", "prosody"],
+    "language": "en",
+    "version": "1.0",
+    "page_count": 4,
+    "has_images": true,
+    "created": "2026-10-26"
+  }
+}

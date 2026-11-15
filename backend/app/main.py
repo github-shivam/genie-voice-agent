@@ -1,0 +1,279 @@
+import asyncio
+import contextvars
+import json
+import logging
+import queue
+import threading
+from urllib.parse import quote
+
+from botocore.exceptions import BotoCoreError, ClientError
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response, StreamingResponse
+
+from . import elevenlabs_client as eleven
+from . import llm, personalize, talker, turn
+from .admin import router as admin_router
+from .auth import access_guard, current_user
+from .auth import router as auth_router
+from .config import get_settings
+from .conversation import conversation
+from .incident_sources import IncidentSourceError
+from .pipeline import run_chat
+from .rate_limit import limit_requests
+from .schemas import (
+    ChatRequest,
+    ChatResponse,
+    GreetingResponse,
+    SttResponse,
+    SttTokenResponse,
+    TtsRequest,
+)
+from .tts_text import normalize_for_speech
+
+log = logging.getLogger("voice_ai_genie")
+if not log.handlers:  # uvicorn only configures its own loggers
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(levelname)s:     %(message)s"))
+    log.addHandler(_handler)
+    log.setLevel(logging.INFO)
+
+# Carries the text that was actually synthesized (after normalization), URL-encoded. The browser
+# compares what its microphone hears against this, not against the raw text, to spot Genie's echo.
+SPOKEN_TEXT_HEADER = "X-Spoken-Text"
+
+app = FastAPI(title="Voice AI Genie")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[get_settings().frontend_origin],
+    allow_credentials=True,  # the login cookie
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=[SPOKEN_TEXT_HEADER],  # a cross-origin page may read what was really spoken
+)
+
+app.include_router(admin_router)
+app.include_router(auth_router)
+
+MAX_AUDIO_BYTES = 10 * 1024 * 1024
+
+
+def _voice_error(e: eleven.ElevenLabsError, what: str) -> HTTPException:
+    """Turn an ElevenLabs failure into a status the UI can act on."""
+    if e.status == 429:
+        return HTTPException(429, "The voice service is busy. Please try again in a moment.")
+    if e.status is None or e.status >= 500:
+        return HTTPException(503, f"{what} is temporarily unavailable. Please try again.")
+    return HTTPException(502, f"{what} failed")
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.post(
+    "/api/stt",
+    response_model=SttResponse,
+    dependencies=[Depends(access_guard), Depends(limit_requests)],
+)
+def stt(file: UploadFile = File(...)):
+    audio = file.file.read(MAX_AUDIO_BYTES + 1)
+    if not audio:
+        raise HTTPException(400, "Empty audio")
+    if len(audio) > MAX_AUDIO_BYTES:
+        raise HTTPException(413, "Audio too large")
+    try:
+        text = eleven.transcribe(
+            audio, file.content_type or "audio/webm", file.filename or "audio.webm"
+        )
+    except eleven.ElevenLabsError as e:
+        log.error("STT error: %s", e)
+        raise _voice_error(e, "Speech-to-text")
+    if not text:
+        raise HTTPException(422, "No speech detected")
+    return SttResponse(transcript=text)
+
+
+@app.post(
+    "/api/stt/token",
+    response_model=SttTokenResponse,
+    dependencies=[Depends(access_guard), Depends(limit_requests)],
+)
+def stt_token():
+    s = get_settings()
+    try:
+        token = eleven.realtime_scribe_token()
+    except eleven.ElevenLabsError as e:
+        log.error("STT token error: %s", e)
+        raise _voice_error(e, "Speech-to-text")
+    return SttTokenResponse(
+        token=token,
+        language_code=s.elevenlabs_language_code or None,
+        keyterms=eleven.realtime_keyterms(),
+    )
+
+
+def _chat_error(e: IncidentSourceError | BotoCoreError | ClientError) -> HTTPException:
+    if isinstance(e, IncidentSourceError):
+        log.error("Incident source error: %s", e)
+        if e.status == 429 or e.status is None or e.status >= 500:
+            return HTTPException(503, "Incident data is temporarily unavailable. Please try again.")
+        return HTTPException(502, "Incident lookup failed")
+    log.error("AWS error: %s", e)
+    return HTTPException(502, "Knowledge base or incident data request failed")
+
+
+def _address(req: ChatRequest, user) -> personalize.Address:
+    """Who is being spoken to: the signed-in user's name, or nobody for a guest."""
+    return personalize.Address(
+        user.name if user else None, since_name=req.since_name, hour=req.local_hour
+    )
+
+
+@app.get("/api/greeting", response_model=GreetingResponse)
+def greeting(hour: int | None = Query(default=None, ge=0, le=23), user=Depends(current_user)):
+    """What Genie says when a voice conversation opens: good morning, afternoon or evening for
+    the browser's local `hour`, with the person's name when they are signed in."""
+    return GreetingResponse(
+        text=personalize.session_greeting(personalize.Address(user.name if user else None, hour=hour))
+    )
+
+
+@app.post("/api/chat", response_model=ChatResponse)
+def chat(req: ChatRequest, user=Depends(current_user)):
+    try:
+        with conversation(req.history), personalize.use(_address(req, user)):
+            return run_chat(req.message.strip(), req.incident_context)
+    except (IncidentSourceError, BotoCoreError, ClientError) as e:
+        raise _chat_error(e)
+
+
+# How often the stream looks up from waiting for the worker to check that the browser is still there.
+DISCONNECT_POLL_SECS = 0.5
+
+
+@app.post("/api/chat/stream")
+async def chat_stream(req: ChatRequest, request: Request, user=Depends(current_user)):
+    """Same answer as /api/chat, sent as newline-delimited JSON events while it is written.
+
+    `spoken` (once) carries the full text to read aloud as soon as the model has written
+    it, so speech can start while `answer` events are still streaming in. With
+    SPOKEN_SENTENCE_STREAMING (voice requests only) the spoken text instead arrives as one
+    `spoken_part` event per finished sentence, and `done`'s `spoken` is exactly their join. `done` carries
+    the final response, identical to /api/chat's. Failures after the response has started
+    arrive as an `error` event.
+
+    For a voice request the talking agent runs next to the worker and may add `say` events
+    (kind ack, progress, waiting or chat): short lines to speak while the answer is being
+    prepared. They are dropped once the answer starts. Small talk is answered by the talker
+    alone, as a `say` followed by `done`.
+
+    If the browser closes the stream before the turn is over (the person interrupted, or asked
+    something else, or left) the turn is cancelled: the worker stops at its next checkpoint and
+    closes the model's stream, so nothing more is paid for.
+    """
+    message = req.message.strip()
+    events: queue.Queue[dict | None] = queue.Queue()
+    state = turn.TurnState()
+    address = _address(req, user)
+    agent = (
+        talker.Talker(state, events.put, address=address)
+        if req.voice and get_settings().talker_enabled
+        else None
+    )
+
+    spoke_parts: list[str] = []  # set once the first piece of the spoken answer has gone out
+    sentences = req.voice and get_settings().spoken_sentence_streaming
+
+    def listener(kind: str, text: str):
+        if kind == "progress":
+            if agent:
+                agent.progress(text)
+            return
+        if not state.claim("worker"):
+            return  # the talker answered this turn
+        if kind == "spoken" or (kind == "spoken_part" and not spoke_parts):
+            spoke_parts.append(kind)
+            log.info("Worker spoke after %d ms", state.elapsed_ms())
+        events.put({"type": kind, "text": text})
+
+    def work():
+        talker_thread = None
+        try:
+            with conversation(req.history), personalize.use(address), llm.listening(
+                listener, sentences=sentences
+            ), turn.cancellable(state.cancelled.is_set):
+                if agent:
+                    # The talker needs the conversation history, which lives in this context.
+                    talker_thread = threading.Thread(
+                        target=contextvars.copy_context().run,
+                        args=(agent.run, message, req.incident_context),
+                        daemon=True,
+                    )
+                    talker_thread.start()
+                response = run_chat(message, req.incident_context)
+            if state.abandoned.is_set():
+                log.info("Turn cancelled after %d ms", state.elapsed_ms())
+            elif state.claim("worker"):
+                log.info("Worker finished after %d ms", state.elapsed_ms())
+                events.put({"type": "done", "response": response.model_dump()})
+        except turn.TurnCancelled:
+            # The talker has answered this turn, or the browser abandoned it.
+            if state.abandoned.is_set():
+                log.info("Turn cancelled after %d ms", state.elapsed_ms())
+        except (IncidentSourceError, BotoCoreError, ClientError) as e:
+            if state.claim("worker"):
+                err = _chat_error(e)
+                events.put({"type": "error", "status": err.status_code, "message": err.detail})
+        except Exception:
+            log.exception("Chat stream failed")
+            if state.claim("worker"):
+                events.put({"type": "error", "status": 500, "message": "Could not get an answer"})
+        finally:
+            state.finished.set()
+            if talker_thread and state.owner == "talker":
+                talker_thread.join(timeout=5)  # its answer must be queued before the stream ends
+            events.put(None)
+
+    async def body():
+        threading.Thread(target=work, daemon=True).start()
+        try:
+            while True:
+                try:
+                    # Waiting happens in a thread so the event loop stays free. The timeout is
+                    # what notices a browser that has gone away while the worker is still busy.
+                    event = await asyncio.to_thread(events.get, True, DISCONNECT_POLL_SECS)
+                except queue.Empty:
+                    if await request.is_disconnected():
+                        break
+                    continue
+                if event is None:
+                    break
+                yield json.dumps(event) + "\n"
+        finally:
+            # Reached when the stream ends, and also when the response task is cancelled because
+            # the browser disconnected. Only a turn still in progress needs cancelling.
+            if not state.finished.is_set():
+                state.abandon()
+
+    return StreamingResponse(
+        body(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/api/tts", dependencies=[Depends(access_guard), Depends(limit_requests)])
+def tts(req: TtsRequest):
+    text = normalize_for_speech(req.text)
+    headers = {SPOKEN_TEXT_HEADER: quote(text)}
+    try:
+        if get_settings().elevenlabs_tts_stream:
+            return StreamingResponse(
+                eleven.synthesize_stream(text), media_type="audio/mpeg", headers=headers
+            )
+        return Response(content=eleven.synthesize(text), media_type="audio/mpeg", headers=headers)
+    except eleven.ElevenLabsError as e:
+        log.error("TTS error: %s", e)
+        raise _voice_error(e, "Text-to-speech")
