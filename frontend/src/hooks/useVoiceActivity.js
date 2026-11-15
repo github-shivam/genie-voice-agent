@@ -26,16 +26,27 @@ export function prefetchVoiceActivity() {
 // The microphone for the VAD. Sharing Scribe's own track (cloned, so that stopping ours never
 // stops Scribe's) means both hear exactly the same echo-cancelled audio and the browser opens
 // the microphone only once. If that track never shows up, capture a stream of our own.
-async function microphoneStream(getTrack, cancelled) {
+//
+// If voice mode closes meanwhile (`cancelled()`), it never asks for the microphone, and a stream it
+// already holds is stopped before it rejects, so the browser's microphone indicator goes off.
+export async function microphoneStream(getTrack, cancelled) {
   const until = Date.now() + TRACK_WAIT_MS;
-  while (Date.now() < until && !cancelled()) {
+  let stream = null;
+  while (!stream && Date.now() < until && !cancelled()) {
     const track = getTrack?.();
-    if (track && track.readyState === "live") return new MediaStream([track.clone()]);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    if (track && track.readyState === "live") stream = new MediaStream([track.clone()]);
+    else await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  return navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-  });
+  if (!stream && !cancelled()) {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+  }
+  if (cancelled()) {
+    stream?.getTracks().forEach((t) => t.stop());
+    throw new Error("closed while loading");
+  }
+  return stream;
 }
 
 // Turns per-frame speech probabilities into "started talking" and "stopped talking" events.
@@ -95,8 +106,8 @@ export function useVoiceActivity({ enabled, strict, getTrack, onSpeechStart, onS
     (async () => {
       try {
         const { MicVAD } = await loadVad();
+        // Rejects, holding no live track, if voice mode closed meanwhile; the catch below releases.
         stream = await microphoneStream((...a) => latest.current.getTrack?.(...a), () => cancelled);
-        if (cancelled) return;
         const sampleRate = stream.getAudioTracks()[0]?.getSettings().sampleRate;
         // Firefox cannot connect a stream to an AudioContext running at another sample rate.
         context = new AudioContext(sampleRate ? { sampleRate } : {});

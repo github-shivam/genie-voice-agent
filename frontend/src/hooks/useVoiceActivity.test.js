@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { createSpeechDetector } from "./useVoiceActivity.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createSpeechDetector, microphoneStream } from "./useVoiceActivity.js";
 
 // Feed one probability per 32 ms frame, like the Silero v5 model does.
 function run(strict, probabilities) {
@@ -45,5 +45,90 @@ describe("createSpeechDetector", () => {
 
   it("does not end speech on a pause shorter than the silence window", () => {
     expect(run(true, [...frames(0.9, 10), ...frames(0.05, 5), ...frames(0.9, 10)])).toEqual(["start"]);
+  });
+});
+
+// A microphone track whose stop() can be checked, and a stand-in MediaStream holding tracks.
+const fakeTrack = () => {
+  const track = { readyState: "live", stop: vi.fn() };
+  track.clone = vi.fn(() => ({ readyState: "live", stop: vi.fn() }));
+  return track;
+};
+class FakeMediaStream {
+  constructor(tracks) {
+    this.tracks = tracks;
+  }
+  getTracks() {
+    return this.tracks;
+  }
+}
+
+describe("microphoneStream", () => {
+  let getUserMedia;
+  const setup = (impl) => {
+    vi.useFakeTimers();
+    getUserMedia = vi.fn(impl);
+    vi.stubGlobal("MediaStream", FakeMediaStream);
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+  };
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("shares a clone of Scribe's live track", async () => {
+    setup();
+    const track = fakeTrack();
+    const stream = await microphoneStream(() => track, () => false);
+    expect(stream.getTracks()).toEqual([track.clone.mock.results[0].value]);
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("captures its own stream when Scribe's track never shows up", async () => {
+    const own = new FakeMediaStream([fakeTrack()]);
+    setup(async () => own);
+    const pending = microphoneStream(() => null, () => false);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(await pending).toBe(own);
+  });
+
+  it("never asks for the microphone when closed while waiting for Scribe's track", async () => {
+    setup(async () => new FakeMediaStream([fakeTrack()]));
+    let cancelled = false;
+    const pending = microphoneStream(() => null, () => cancelled);
+    const outcome = expect(pending).rejects.toThrow("closed while loading");
+    await vi.advanceTimersByTimeAsync(500);
+    cancelled = true;
+    await vi.advanceTimersByTimeAsync(3000);
+    await outcome;
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("stops its own stream when closed while the microphone was being opened", async () => {
+    let grant;
+    setup(() => new Promise((resolve) => (grant = resolve)));
+    let cancelled = false;
+    const pending = microphoneStream(() => null, () => cancelled);
+    const outcome = expect(pending).rejects.toThrow("closed while loading");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    cancelled = true;
+    const track = fakeTrack();
+    grant(new FakeMediaStream([track]));
+    await outcome;
+    expect(track.stop).toHaveBeenCalled();
+  });
+
+  it("stops the cloned track when closed just as it was shared", async () => {
+    setup();
+    let cancelled = false;
+    const track = fakeTrack();
+    const getTrack = () => {
+      cancelled = true; // voice mode closes in the same moment
+      return track;
+    };
+    await expect(microphoneStream(getTrack, () => cancelled)).rejects.toThrow("closed while loading");
+    expect(track.clone.mock.results[0].value.stop).toHaveBeenCalled();
+    expect(track.stop).not.toHaveBeenCalled(); // Scribe's own track keeps running
   });
 });

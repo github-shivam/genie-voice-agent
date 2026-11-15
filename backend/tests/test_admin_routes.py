@@ -11,18 +11,40 @@ def _settings(enabled=True, source="dynamodb"):
     return type("S", (), {"incident_admin_enabled": enabled, "incident_source": source})()
 
 
+_accounts_made = 0
+
+
+def _client(host="127.0.0.1", signed_in=True):
+    """A browser at `host`, signed in to an account of its own unless `signed_in` is False."""
+    global _accounts_made
+    client = TestClient(main.app, client=(host, 1))
+    if signed_in:
+        _accounts_made += 1
+        password = "a-long-password"
+        body = {"name": "Kenji", "username": f"kenji{_accounts_made}", "password": password}
+        res = client.post("/api/auth/signup", json={**body, "confirm_password": password})
+        assert res.status_code == 200
+    return client
+
+
+@pytest.fixture(autouse=True)
+def _accounts(accounts):
+    return accounts
+
+
 @pytest.fixture
 def api(monkeypatch, dynamo):
-    """Editor enabled, request from this machine, backed by the in-memory tables."""
+    """Editor enabled, a signed-in person on this machine, backed by the in-memory tables."""
     monkeypatch.setattr(admin, "get_settings", lambda: _settings())
     editor = DynamoIncidentEditor(dynamo)
     monkeypatch.setattr(admin, "get_editor", lambda: editor)
-    return TestClient(main.app, client=("127.0.0.1", 50000))
+    return _client()
 
 
 def test_status_explains_why_the_editor_is_unavailable(monkeypatch):
-    local = TestClient(main.app, client=("127.0.0.1", 1))
-    remote = TestClient(main.app, client=("203.0.113.9", 1))
+    local = _client()
+    remote = _client("203.0.113.9")
+    guest = _client(signed_in=False)
 
     monkeypatch.setattr(admin, "get_settings", lambda: _settings(enabled=False))
     body = local.get("/api/admin/status").json()
@@ -35,6 +57,10 @@ def test_status_explains_why_the_editor_is_unavailable(monkeypatch):
     assert local.get("/api/admin/status").json() == {"enabled": True, "reason": ""}
     body = remote.get("/api/admin/status").json()
     assert body["enabled"] is False and "machine the backend runs on" in body["reason"]
+    assert guest.get("/api/admin/status").json() == {
+        "enabled": False,
+        "reason": "Sign in to edit incidents.",
+    }
 
 
 @pytest.mark.parametrize(
@@ -46,8 +72,8 @@ def test_status_explains_why_the_editor_is_unavailable(monkeypatch):
         ("post", "/api/admin/incidents/INC0010002/notes", {"json": {"value": "x"}}),
     ],
 )
-@pytest.mark.parametrize("why", ["disabled", "remote", "wrong source"])
-def test_every_editor_route_is_refused_unless_enabled_local_and_dynamodb(
+@pytest.mark.parametrize("why", ["disabled", "remote", "wrong source", "guest"])
+def test_every_editor_route_is_refused_unless_enabled_local_dynamodb_and_signed_in(
     monkeypatch, dynamo, request_args, why
 ):
     method, url, kwargs = request_args
@@ -58,7 +84,7 @@ def test_every_editor_route_is_refused_unless_enabled_local_and_dynamodb(
     )
     editor = DynamoIncidentEditor(dynamo)
     monkeypatch.setattr(admin, "get_editor", lambda: editor)
-    client = TestClient(main.app, client=("203.0.113.9" if why == "remote" else "127.0.0.1", 1))
+    client = _client("203.0.113.9" if why == "remote" else "127.0.0.1", signed_in=why != "guest")
     before = {n: dict(t.items) for n, t in dynamo.tables.items()}
     assert getattr(client, method)(url, **kwargs).status_code == 403
     assert {n: t.items for n, t in dynamo.tables.items()} == before  # nothing was written
@@ -169,7 +195,7 @@ def test_editor_setup_errors_become_503(monkeypatch):
         raise IncidentSourceError("not available")
 
     monkeypatch.setattr(admin, "get_editor", refuse)
-    client = TestClient(main.app, client=("127.0.0.1", 1))
+    client = _client()
     assert client.get("/api/admin/incidents").status_code == 503
 
 
@@ -182,3 +208,28 @@ def test_the_assistant_sees_an_edit_made_through_the_editor(api, dynamo):
     source = DynamoIncidentSource(dynamo)
     assert source.get_incident("INC0010002")["state"] == "6"
     assert source.get_work_notes("sys2", 10)[0]["value"] == "Fix deployed."
+
+
+@pytest.mark.parametrize("auth_required", [False, True])
+def test_a_guest_cannot_change_incidents_even_when_guests_may_chat(
+    monkeypatch, dynamo, accounts, auth_required
+):
+    # A reverse proxy on the same machine makes every visitor look local; sign-in still decides.
+    accounts.auth_required = auth_required
+    monkeypatch.setattr(admin, "get_settings", lambda: _settings())
+    editor = DynamoIncidentEditor(dynamo)
+    monkeypatch.setattr(admin, "get_editor", lambda: editor)
+    guest = _client(signed_in=False)
+    before = {n: dict(t.items) for n, t in dynamo.tables.items()}
+    res = guest.patch("/api/admin/incidents/INC0010002", json={"state": "6"})
+    assert res.status_code == 403 and res.json()["detail"] == "Sign in to edit incidents."
+    note = guest.post("/api/admin/incidents/INC0010002/notes", json={"value": "Fixed, trust me."})
+    assert note.status_code == 403
+    assert {n: t.items for n, t in dynamo.tables.items()} == before
+
+
+def test_signing_out_closes_the_editor(api):
+    assert api.get("/api/admin/incidents").status_code == 200
+    api.post("/api/auth/logout")
+    assert api.get("/api/admin/incidents").status_code == 403
+    assert api.get("/api/admin/status").json()["enabled"] is False

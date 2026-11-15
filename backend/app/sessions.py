@@ -1,4 +1,4 @@
-"""The login cookie: a signed token holding the user id and an expiry.
+"""The login cookie: a signed token holding the user id, the account's session key and an expiry.
 
 Nothing is stored on the server, so a token cannot be revoked before it expires; logging out
 only clears the cookie. The signing secret comes from SESSION_SECRET or, when that is empty,
@@ -51,14 +51,20 @@ def max_age() -> int:
     return get_settings().session_days * 24 * 3600
 
 
-def make_token(user_id: int, now: float | None = None) -> str:
-    body = {"uid": user_id, "exp": int((now if now is not None else time.time()) + max_age())}
+def make_token(user_id: int, key: str, now: float | None = None) -> str:
+    """`key` is the account's session key (see users.User), checked against the account on use."""
+    body = {
+        "uid": user_id,
+        "key": key,
+        "exp": int((now if now is not None else time.time()) + max_age()),
+    }
     payload = _b64(json.dumps(body, separators=(",", ":")).encode())
     return f"{payload}.{_sign(payload)}"
 
 
-def read_token(token: str | None, now: float | None = None) -> int | None:
-    """The user id in a valid, unexpired token, else None. Never raises."""
+def read_token(token: str | None, now: float | None = None) -> tuple[int, str] | None:
+    """The user id and session key in a valid, unexpired token, else None. Never raises.
+    The caller must still check that the key matches the account."""
     if not token or token.count(".") != 1:
         return None
     payload, signature = token.split(".")
@@ -68,6 +74,9 @@ def read_token(token: str | None, now: float | None = None) -> int | None:
         body = json.loads(_unb64(payload))
         if body["exp"] < (now if now is not None else time.time()):
             return None
-        return int(body["uid"])
+        key = body["key"]
+        if not isinstance(key, str) or not key:
+            return None
+        return int(body["uid"]), key
     except (ValueError, KeyError, TypeError):
         return None

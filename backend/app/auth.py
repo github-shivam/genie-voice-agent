@@ -4,6 +4,7 @@ Signing in is optional: `current_user` is None for a guest, and the app then sim
 use a name. With AUTH_REQUIRED=true guests are turned away from the chat and speech endpoints.
 """
 
+import hmac
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -21,9 +22,17 @@ NOT_SIGNED_IN = "Please sign in to use Genie."
 
 
 def optional_user(request: Request) -> users.User | None:
-    """The signed-in user, or None for a guest (or an invalid or expired cookie)."""
-    user_id = sessions.read_token(request.cookies.get(sessions.COOKIE_NAME))
-    return users.get_user(user_id) if user_id is not None else None
+    """The signed-in user, or None for a guest: no cookie, an invalid or expired one, or one whose
+    account no longer exists. The cookie's session key must match the account's, so a cookie from
+    before the database was recreated never fits a new account that was given the same id."""
+    token = sessions.read_token(request.cookies.get(sessions.COOKIE_NAME))
+    if token is None:
+        return None
+    user_id, key = token
+    user = users.get_user(user_id)
+    if user is None or not user.session_key:
+        return None
+    return user if hmac.compare_digest(user.session_key, key) else None
 
 
 def current_user(request: Request) -> users.User | None:
@@ -35,11 +44,9 @@ def current_user(request: Request) -> users.User | None:
 
 
 def access_guard(request: Request) -> None:
-    """For endpoints that do not need the user, only to know the person may use them."""
-    if (
-        get_settings().auth_required
-        and sessions.read_token(request.cookies.get(sessions.COOKIE_NAME)) is None
-    ):
+    """For endpoints that do not need the user, only to know the person may use them. The same
+    check as `current_user`: a signed cookie is not enough, its account must exist and match."""
+    if get_settings().auth_required and optional_user(request) is None:
         raise HTTPException(401, NOT_SIGNED_IN)
 
 
@@ -50,7 +57,7 @@ def _out(user: users.User) -> UserOut:
 def _start_session(response: Response, user: users.User) -> None:
     response.set_cookie(
         sessions.COOKIE_NAME,
-        sessions.make_token(user.id),
+        sessions.make_token(user.id, user.session_key),
         max_age=sessions.max_age(),
         httponly=True,
         samesite="lax",

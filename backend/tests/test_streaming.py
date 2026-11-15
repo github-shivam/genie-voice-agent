@@ -104,6 +104,8 @@ class FakeStreamingClient:
 
     def converse_stream(self, **kwargs):
         assert kwargs["toolConfig"]["toolChoice"]["tool"]["name"]
+        # Claude 5 models reject `temperature`, so it must not be sent.
+        assert "temperature" not in kwargs["inferenceConfig"]
         return {"stream": self.stream}
 
     def converse(self, **kwargs):

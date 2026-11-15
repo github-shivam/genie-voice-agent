@@ -75,6 +75,8 @@ def test_llm_answer_parses_tool_use(monkeypatch):
     class FakeClient:
         def converse(self, **kwargs):
             assert kwargs["toolConfig"]["toolChoice"] == {"tool": {"name": "submit_answer"}}
+            # Claude 5 models reject `temperature`, so it must not be sent.
+            assert "temperature" not in kwargs["inferenceConfig"]
             return {
                 "output": {
                     "message": {
@@ -102,6 +104,17 @@ def test_llm_answer_without_tool_call_is_not_found(monkeypatch):
 
     monkeypatch.setattr(llm, "_client", lambda: FakeClient())
     assert llm.answer("q", [Chunk("t", 0.9, "")]).found is False
+
+
+def test_llm_shorten_sends_no_temperature(monkeypatch):
+    class FakeClient:
+        def converse(self, **kwargs):
+            # Claude 5 models reject `temperature`, so it must not be sent.
+            assert "temperature" not in kwargs["inferenceConfig"]
+            return {"output": {"message": {"content": [{"text": " Short answer. "}]}}}
+
+    monkeypatch.setattr(llm, "_client", lambda: FakeClient())
+    assert llm.shorten("A much longer spoken answer.", 50) == "Short answer."
 
 
 # --- incident support ---------------------------------------------------------------
@@ -416,6 +429,7 @@ def test_llm_incident_answer_parses_tool_use(monkeypatch):
         def converse(self, **kwargs):
             assert kwargs["toolConfig"]["toolChoice"] == {"tool": {"name": "submit_incident_update"}}
             assert "<incident>\nrecord text\n</incident>" in kwargs["messages"][0]["content"][0]["text"]
+            assert "temperature" not in kwargs["inferenceConfig"]
             tool_input = {
                 "answer": " A ",
                 "spoken": "S",

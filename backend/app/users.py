@@ -11,7 +11,7 @@ import re
 import secrets
 import sqlite3
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -39,6 +39,9 @@ class User:
     id: int
     username: str
     name: str
+    # Random per account and carried in the login cookie, so a cookie only fits the account it was
+    # issued for: a recreated database gives a new account with a reused id a different key.
+    session_key: str = field(default="", repr=False)
 
 
 def clean_name(value: str) -> str:
@@ -117,29 +120,51 @@ def _connect() -> sqlite3.Connection:
             username TEXT NOT NULL UNIQUE COLLATE NOCASE,
             name TEXT NOT NULL,
             password_hash TEXT NOT NULL,
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            session_key TEXT
         )"""
     )
+    _add_session_keys(conn)
     return conn
 
 
+def _add_session_keys(conn: sqlite3.Connection) -> None:
+    """Give a database from before session keys the column, and each account a key. Cookies issued
+    before then carry no key, so those people sign in once more."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
+    if "session_key" in columns:
+        return
+    try:
+        with conn:
+            conn.execute("ALTER TABLE users ADD COLUMN session_key TEXT")
+            conn.execute("UPDATE users SET session_key = lower(hex(randomblob(16)))")
+    except sqlite3.OperationalError as e:
+        # Another request added the column at the same moment.
+        if "duplicate column" not in str(e).lower():
+            raise
+
+
 def _user(row: sqlite3.Row) -> User:
-    return User(id=row["id"], username=row["username"], name=row["name"])
+    return User(
+        id=row["id"], username=row["username"], name=row["name"], session_key=row["session_key"]
+    )
 
 
 def create_user(username: str, name: str, password: str) -> User:
     """Add an account. The inputs must already have been cleaned. Raises UsernameTaken."""
     created = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    key = secrets.token_hex(16)
     with closing(_connect()) as conn:
         try:
             with conn:
                 cur = conn.execute(
-                    "INSERT INTO users (username, name, password_hash, created_at) VALUES (?, ?, ?, ?)",
-                    (username, name, hash_password(password), created),
+                    "INSERT INTO users (username, name, password_hash, created_at, session_key) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (username, name, hash_password(password), created, key),
                 )
         except sqlite3.IntegrityError as e:
             raise UsernameTaken(username) from e
-        return User(id=cur.lastrowid, username=username, name=name)
+        return User(id=cur.lastrowid, username=username, name=name, session_key=key)
 
 
 def authenticate(username: str, password: str) -> User | None:
@@ -147,7 +172,7 @@ def authenticate(username: str, password: str) -> User | None:
     password, so the response does not show which usernames exist."""
     with closing(_connect()) as conn:
         row = conn.execute(
-            "SELECT id, username, name, password_hash FROM users WHERE username = ?",
+            "SELECT id, username, name, password_hash, session_key FROM users WHERE username = ?",
             (username.strip(),),
         ).fetchone()
     if row is None:
@@ -159,6 +184,6 @@ def authenticate(username: str, password: str) -> User | None:
 def get_user(user_id: int) -> User | None:
     with closing(_connect()) as conn:
         row = conn.execute(
-            "SELECT id, username, name FROM users WHERE id = ?", (user_id,)
+            "SELECT id, username, name, session_key FROM users WHERE id = ?", (user_id,)
         ).fetchone()
     return _user(row) if row else None

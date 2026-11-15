@@ -20,7 +20,7 @@ import { useMediaQuery } from "./hooks/useMediaQuery.js";
 import { useRecorder } from "./hooks/useRecorder.js";
 import { useSpeechQueue } from "./hooks/useSpeechQueue.js";
 import { prefetchVoiceActivity, useVoiceActivity } from "./hooks/useVoiceActivity.js";
-import { canDismissSignIn, guestsAllowed, needsSignIn } from "./authGate.js";
+import { canDismissSignIn, guestsAllowed, needsSignIn, trySignOut } from "./authGate.js";
 import { hasWords, isEchoOfPlayback } from "./echo.js";
 import { chatHistory } from "./history.js";
 import { mentionsName } from "./personalize.js";
@@ -106,6 +106,7 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [authRequired, setAuthRequired] = useState(false); // the backend's AUTH_REQUIRED: no guests
   const [showAuth, setShowAuth] = useState(false);
+  const [signOutError, setSignOutError] = useState(""); // the server did not end the session
   const [voiceGreeting, setVoiceGreeting] = useState(false); // the opening greeting is on its way
   // Realtime voice input could not start, so turns are recorded and uploaded instead. The mic is
   // then only opened when Genie is neither speaking nor working (it would record Genie itself).
@@ -224,12 +225,26 @@ export default function App() {
     });
   }, []);
 
-  // The incident editor only exists when the backend has it switched on, for this machine.
+  // The incident editor only exists when the backend has it switched on, for this machine, and for
+  // someone signed in, so ask again whenever that person changes.
   useEffect(() => {
+    if (!user) {
+      setAdminEnabled(false);
+      return undefined;
+    }
+    let current = true; // an answer for the previous person must not switch it on
     adminStatus()
-      .then((s) => setAdminEnabled(s.enabled))
-      .catch(() => setAdminEnabled(false));
-  }, []);
+      .then((s) => current && setAdminEnabled(s.enabled))
+      .catch(() => current && setAdminEnabled(false));
+    return () => {
+      current = false;
+    };
+  }, [user]);
+
+  // Leave the editor as soon as it is no longer allowed, e.g. the session ended.
+  useEffect(() => {
+    if (!adminEnabled) setView("chat");
+  }, [adminEnabled]);
 
   const patch = (id, fields) =>
     setMessages((ms) => ms.map((m) => (m.id === id ? { ...m, ...fields } : m)));
@@ -401,6 +416,7 @@ export default function App() {
 
   async function onSignedIn(u) {
     await resetConversation();
+    setSignOutError("");
     saveGuest(false);
     setUser(u);
     setShowAuth(false);
@@ -412,7 +428,13 @@ export default function App() {
   }
 
   async function signOut() {
-    await apiLogout().catch(() => {}); // the cookie is cleared even if the request is lost
+    setSignOutError("");
+    const failed = await trySignOut(apiLogout);
+    if (failed) {
+      // The session cookie survives, so showing the person as signed out would be a lie.
+      setSignOutError(failed);
+      return;
+    }
     await resetConversation();
     setUser(null);
     setShowAuth(true);
@@ -669,16 +691,10 @@ export default function App() {
               onSignOut={signOut}
             />
           ) : (
-            <>
-              {adminEnabled && view === "chat" && (
-                <button type="button" className="link" onClick={() => setView("admin")}>
-                  Edit incidents
-                </button>
-              )}
-              <button type="button" className="link" onClick={() => setShowAuth(true)}>
-                Sign in
-              </button>
-            </>
+            // A guest cannot edit incidents (the backend refuses them), so there is only "Sign in".
+            <button type="button" className="link" onClick={() => setShowAuth(true)}>
+              Sign in
+            </button>
           )}
           <label className="mute">
             <input type="checkbox" checked={muted} onChange={(e) => setMuted(e.target.checked)} />
@@ -686,6 +702,11 @@ export default function App() {
           </label>
         </div>
       </header>
+      {user && signOutError && (
+        <div className="signout-error" role="alert">
+          {signOutError}
+        </div>
+      )}
 
       {view === "admin" ? (
         <IncidentAdmin

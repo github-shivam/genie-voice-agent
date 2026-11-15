@@ -1,4 +1,6 @@
+import json
 import time
+from contextlib import closing
 
 import pytest
 
@@ -101,15 +103,15 @@ def test_password_length_rules():
 
 
 def test_token_round_trip_and_expiry():
-    token = sessions.make_token(42, now=1000)
-    assert sessions.read_token(token, now=1001) == 42
+    token = sessions.make_token(42, "key-a", now=1000)
+    assert sessions.read_token(token, now=1001) == (42, "key-a")
     assert sessions.read_token(token, now=1000 + sessions.max_age() + 1) is None
 
 
 def test_tampered_tokens_are_rejected():
-    token = sessions.make_token(42)
+    token = sessions.make_token(42, "key-a")
     payload, signature = token.split(".")
-    forged = sessions.make_token(7).split(".")[0]
+    forged = sessions.make_token(7, "key-a").split(".")[0]
     for bad in [
         f"{forged}.{signature}",  # another user's payload with this signature
         f"{payload}.{signature[:-2]}AA",
@@ -124,7 +126,7 @@ def test_tampered_tokens_are_rejected():
 
 
 def test_a_token_signed_with_another_secret_is_rejected(accounts):
-    token = sessions.make_token(42)
+    token = sessions.make_token(42, "key-a")
     accounts.session_secret = "a-different-secret"
     sessions._secret.cache_clear()
     assert sessions.read_token(token) is None
@@ -143,6 +145,51 @@ def test_secret_is_generated_once_and_kept_when_not_configured(accounts, tmp_pat
 def test_a_token_is_valid_for_the_configured_number_of_days(accounts):
     accounts.session_days = 1
     now = time.time()
-    token = sessions.make_token(1, now=now)
-    assert sessions.read_token(token, now=now + 23 * 3600) == 1
+    token = sessions.make_token(1, "key-a", now=now)
+    assert sessions.read_token(token, now=now + 23 * 3600) == (1, "key-a")
     assert sessions.read_token(token, now=now + 25 * 3600) is None
+
+
+def _signed(body: dict) -> str:
+    payload = sessions._b64(json.dumps(body).encode())
+    return f"{payload}.{sessions._sign(payload)}"
+
+
+def test_a_signed_token_without_a_session_key_is_rejected(accounts):
+    # The format before session keys: still correctly signed, but it must not sign anyone in.
+    exp = int(time.time()) + 3600
+    assert sessions.read_token(_signed({"uid": 1, "exp": exp})) is None
+    for key in ["", None, 5]:
+        assert sessions.read_token(_signed({"uid": 1, "key": key, "exp": exp})) is None
+
+
+def test_every_account_gets_its_own_session_key(accounts):
+    a = users.create_user("shivam", "Shivam", "a-long-password")
+    b = users.create_user("priya", "Priya", "a-long-password")
+    assert a.session_key and b.session_key and a.session_key != b.session_key
+    assert users.get_user(a.id).session_key == a.session_key
+    assert users.authenticate("shivam", "a-long-password").session_key == a.session_key
+    assert a.session_key not in repr(a)  # never ends up in a log line
+
+
+def test_a_database_from_before_session_keys_gets_them(accounts):
+    import sqlite3
+
+    with closing(sqlite3.connect(accounts.users_db_path)) as conn, conn:
+        conn.execute(
+            """CREATE TABLE users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                name TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )"""
+        )
+        for name in ["shivam", "priya"]:
+            conn.execute(
+                "INSERT INTO users (username, name, password_hash, created_at) VALUES (?, ?, ?, ?)",
+                (name, name.title(), users.hash_password("a-long-password"), "2026-01-01 00:00:00"),
+            )
+    first, second = users.get_user(1), users.get_user(2)
+    assert first.session_key and second.session_key and first.session_key != second.session_key
+    assert users.get_user(1).session_key == first.session_key  # given once, then kept

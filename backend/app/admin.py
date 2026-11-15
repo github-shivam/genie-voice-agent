@@ -1,7 +1,9 @@
 """Local page for editing the DynamoDB incident data (see incident_admin.py).
 
-It has no login, so every route except /status refuses unless the setting is on, the source is
-DynamoDB, and the request comes from this machine.
+What it writes is what Genie reports as fact, so every route except /status refuses unless the
+setting is on, the source is DynamoDB, the request comes from this machine, and the person is
+signed in. Sign-in is needed whatever AUTH_REQUIRED says: behind a reverse proxy on the same
+machine every visitor looks local, so the address check alone would let anyone in.
 """
 
 import logging
@@ -9,6 +11,7 @@ import logging
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 
+from .auth import optional_user
 from .config import get_settings
 from .incident_admin import IncidentNotFound, get_editor
 from .incident_sources import IncidentSourceError
@@ -39,6 +42,8 @@ def _unavailable(request: Request) -> str:
         return "The editor only works with INCIDENT_SOURCE=dynamodb."
     if not request.client or request.client.host not in LOCAL_HOSTS:
         return "The editor only accepts requests from the machine the backend runs on."
+    if optional_user(request) is None:
+        return "Sign in to edit incidents."
     return ""
 
 

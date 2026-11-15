@@ -204,7 +204,8 @@ def _tool_input(
         system=[{"text": system}],
         messages=[{"role": "user", "content": [{"text": user_text}]}],
         toolConfig={"tools": [tool], "toolChoice": {"tool": {"name": name}}},
-        inferenceConfig={"temperature": 0, "maxTokens": 2048},
+        # No temperature: Claude 5 models reject it. The forced tool call keeps the output structured.
+        inferenceConfig={"maxTokens": 2048},
     )
     listener = _listener.get()
     if listener is not None:
@@ -275,7 +276,8 @@ def shorten(spoken: str, limit: int) -> str:
                 "content": [{"text": SHORTEN_PROMPT.format(limit=limit, spoken=spoken)}],
             }
         ],
-        inferenceConfig={"temperature": 0, "maxTokens": 300},
+        # No temperature: Claude 5 models reject it.
+        inferenceConfig={"maxTokens": 300},
     )
     parts = resp["output"]["message"]["content"]
     return " ".join(p["text"] for p in parts if "text" in p).strip()

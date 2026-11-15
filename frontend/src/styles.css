@@ -52,6 +52,7 @@ header {
 }
 header h1 { margin: 0; font-size: 1.1rem; }
 .mute { font-size: 0.875rem; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+.signout-error { margin: 10px 16px 0; padding: 8px 12px; border-radius: 10px; background: var(--error-bg); color: var(--error-text); font-size: 0.875rem; }
 
 main {
   flex: 1;

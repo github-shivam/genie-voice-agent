@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -102,14 +104,37 @@ def test_logout_clears_the_cookie(client):
 
 def test_a_forged_or_expired_cookie_is_a_guest(client):
     user = users.create_user("shivam", "Shivam", "a-long-password")
-    for bad in ["garbage", sessions.make_token(user.id, now=1)]:  # the second expired long ago
+    for bad in ["garbage", sessions.make_token(user.id, user.session_key, now=1)]:  # the second expired long ago
         client.cookies.set(sessions.COOKIE_NAME, bad)
         assert client.get("/api/auth/me").json() is None
 
 
 def test_a_valid_token_for_a_deleted_user_is_a_guest(client):
-    client.cookies.set(sessions.COOKIE_NAME, sessions.make_token(9999))
+    client.cookies.set(sessions.COOKIE_NAME, sessions.make_token(9999, "some-key"))
     assert client.get("/api/auth/me").json() is None
+
+
+def test_a_token_with_the_wrong_session_key_is_a_guest(client):
+    user = users.create_user("shivam", "Shivam", "a-long-password")
+    client.cookies.set(sessions.COOKIE_NAME, sessions.make_token(user.id, "not-" + user.session_key))
+    assert client.get("/api/auth/me").json() is None
+
+
+def _recreate_the_database(accounts):
+    """data/genie.db is deleted and starts over; data/session_secret is kept."""
+    Path(accounts.users_db_path).unlink()
+
+
+def test_an_old_cookie_does_not_sign_in_as_the_new_account_with_the_same_id(client, accounts):
+    old = _signup(client)
+    assert old.status_code == 200
+    _recreate_the_database(accounts)
+    newcomer = TestClient(main.app)
+    assert _signup(newcomer, name="Priya", username="priya").status_code == 200
+    assert users.get_user(1).username == "priya"  # the id was given out again
+
+    assert client.get("/api/auth/me").json() is None
+    assert newcomer.get("/api/auth/me").json() == {"name": "Priya", "username": "priya"}
 
 
 def test_signup_and_login_are_rate_limited(client, accounts):
@@ -171,6 +196,29 @@ def test_with_auth_required_a_forged_cookie_is_refused(client, accounts, no_work
     accounts.auth_required = True
     client.cookies.set(sessions.COOKIE_NAME, "forged.value")
     assert client.post("/api/tts", json={"text": "hi"}).status_code == 401
+
+
+@pytest.mark.parametrize("method, url, kwargs", PROTECTED)
+def test_with_auth_required_a_cookie_for_a_deleted_account_is_refused(
+    client, accounts, no_work, method, url, kwargs
+):
+    accounts.auth_required = True
+    _signup(client)
+    assert getattr(client, method)(url, **kwargs).status_code == 200
+    _recreate_the_database(accounts)
+    res = getattr(client, method)(url, **kwargs)
+    assert res.status_code == 401 and res.json()["detail"] == "Please sign in to use Genie."
+
+
+@pytest.mark.parametrize("method, url, kwargs", PROTECTED)
+def test_with_auth_required_an_old_cookie_is_refused_after_its_id_is_reused(
+    client, accounts, no_work, method, url, kwargs
+):
+    accounts.auth_required = True
+    _signup(client)
+    _recreate_the_database(accounts)
+    _signup(TestClient(main.app), name="Priya", username="priya")
+    assert getattr(client, method)(url, **kwargs).status_code == 401
 
 
 def test_health_and_auth_routes_stay_open_when_auth_is_required(client, accounts):
