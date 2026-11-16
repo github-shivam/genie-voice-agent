@@ -83,6 +83,9 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = 60
     # Per-IP cap on /api/chat and /api/chat/stream, each of which makes several Bedrock calls.
     chat_rate_limit_per_minute: int = 20
+    # Threads that answer /api/chat. They are separate from the threads FastAPI shares between
+    # every other sync route, so slow questions cannot stall sign-in; extra questions wait.
+    chat_workers: int = 16
 
 
 @lru_cache

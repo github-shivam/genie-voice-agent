@@ -2,8 +2,8 @@ import asyncio
 import contextvars
 import json
 import logging
-import queue
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -140,11 +140,22 @@ def greeting(hour: int | None = Query(default=None, ge=0, le=23), user=Depends(c
     )
 
 
+# /api/chat answers in its own threads. As a plain `def` route it would hold one of the 40 threads
+# FastAPI shares between every sync route and dependency for the whole Bedrock call, so 40 slow
+# questions would stall sign-in and everything else. Questions beyond CHAT_WORKERS wait their turn.
+_chat_pool = ThreadPoolExecutor(max_workers=get_settings().chat_workers, thread_name_prefix="chat")
+
+
 @app.post("/api/chat", response_model=ChatResponse, dependencies=[Depends(limit_chat)])
-def chat(req: ChatRequest, user=Depends(current_user)):
-    try:
+async def chat(req: ChatRequest, user=Depends(current_user)):
+    def work() -> ChatResponse:
         with conversation(req.history), personalize.use(_address(req, user)):
             return run_chat(req.message, req.incident_context)  # already stripped (ChatRequest)
+
+    try:
+        return await asyncio.get_running_loop().run_in_executor(
+            _chat_pool, contextvars.copy_context().run, work
+        )
     except (IncidentSourceError, BotoCoreError, ClientError) as e:
         raise _chat_error(e)
 
@@ -174,11 +185,22 @@ async def chat_stream(req: ChatRequest, request: Request, user=Depends(current_u
     closes the model's stream, so nothing more is paid for.
     """
     message = req.message  # already stripped (ChatRequest)
-    events: queue.Queue[dict | None] = queue.Queue()
+    # The worker and talker threads hand events to the event loop, so waiting for the next one
+    # holds no thread. (A blocking queue.get in asyncio.to_thread held one of the loop's few
+    # default-executor threads per open stream for the whole turn.)
+    loop = asyncio.get_running_loop()
+    events: asyncio.Queue[dict | None] = asyncio.Queue()
+
+    def put(event: dict | None) -> None:
+        try:
+            loop.call_soon_threadsafe(events.put_nowait, event)
+        except RuntimeError:
+            pass  # the event loop has closed (server shutdown): nobody is reading any more
+
     state = turn.TurnState()
     address = _address(req, user)
     agent = (
-        talker.Talker(state, events.put, address=address)
+        talker.Talker(state, put, address=address)
         if req.voice and get_settings().talker_enabled
         else None
     )
@@ -196,7 +218,7 @@ async def chat_stream(req: ChatRequest, request: Request, user=Depends(current_u
         if kind == "spoken" or (kind == "spoken_part" and not spoke_parts):
             spoke_parts.append(kind)
             log.info("Worker spoke after %d ms", state.elapsed_ms())
-        events.put({"type": kind, "text": text})
+        put({"type": kind, "text": text})
 
     def work():
         talker_thread = None
@@ -217,7 +239,7 @@ async def chat_stream(req: ChatRequest, request: Request, user=Depends(current_u
                 log.info("Turn cancelled after %d ms", state.elapsed_ms())
             elif state.claim("worker"):
                 log.info("Worker finished after %d ms", state.elapsed_ms())
-                events.put({"type": "done", "response": response.model_dump()})
+                put({"type": "done", "response": response.model_dump()})
         except turn.TurnCancelled:
             # The talker has answered this turn, or the browser abandoned it.
             if state.abandoned.is_set():
@@ -225,26 +247,26 @@ async def chat_stream(req: ChatRequest, request: Request, user=Depends(current_u
         except (IncidentSourceError, BotoCoreError, ClientError) as e:
             if state.claim("worker"):
                 err = _chat_error(e)
-                events.put({"type": "error", "status": err.status_code, "message": err.detail})
+                put({"type": "error", "status": err.status_code, "message": err.detail})
         except Exception:
             log.exception("Chat stream failed")
             if state.claim("worker"):
-                events.put({"type": "error", "status": 500, "message": "Could not get an answer"})
+                put({"type": "error", "status": 500, "message": "Could not get an answer"})
         finally:
             state.finished.set()
             if talker_thread and state.owner == "talker":
                 talker_thread.join(timeout=5)  # its answer must be queued before the stream ends
-            events.put(None)
+            put(None)
 
     async def body():
         threading.Thread(target=work, daemon=True).start()
         try:
             while True:
                 try:
-                    # Waiting happens in a thread so the event loop stays free. The timeout is
-                    # what notices a browser that has gone away while the worker is still busy.
-                    event = await asyncio.to_thread(events.get, True, DISCONNECT_POLL_SECS)
-                except queue.Empty:
+                    # The timeout is what notices a browser that has gone away while the worker
+                    # is still busy.
+                    event = await asyncio.wait_for(events.get(), DISCONNECT_POLL_SECS)
+                except asyncio.TimeoutError:
                     if await request.is_disconnected():
                         break
                     continue

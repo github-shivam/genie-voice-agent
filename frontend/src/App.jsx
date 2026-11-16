@@ -112,6 +112,7 @@ export default function App() {
   // then only opened when Genie is neither speaking nor working (it would record Genie itself).
   const [batchMode, setBatchMode] = useState(false);
   const userRef = useRef(null);
+  const sessionLostRef = useRef(null); // what to do on a 401; set each render (onSessionLost)
   // Questions since Genie last said the person's name; the backend uses it to decide when a name
   // fits. Starts high so the first reply may use it.
   const sinceNameRef = useRef(99);
@@ -220,11 +221,9 @@ export default function App() {
       })
       .catch(() => {})
       .finally(() => setAuthReady(true));
-    // The server refuses guests when sign-in is required.
-    onUnauthorized(() => {
-      setUser(null);
-      setShowAuth(true);
-    });
+    // The server refuses guests when sign-in is required. Registered once, so it calls whatever
+    // this render's handler is: an older one would see stale state (`recorder.recording`).
+    onUnauthorized(() => sessionLostRef.current?.());
   }, []);
 
   // The incident editor only exists when the backend has it switched on, for this machine, and for
@@ -546,6 +545,17 @@ export default function App() {
     stopAudio();
     if (recorder.recording) await recorder.stop();
   }
+
+  // The session ended (a 401). The sign-in card covers voice mode, so voice mode is closed: left
+  // open, its microphone would keep streaming to ElevenLabs behind the card.
+  function onSessionLost() {
+    if (voiceOpenRef.current) {
+      closeVoice().catch((e) => console.warn("[voice] could not stop the recorder cleanly", e));
+    }
+    setUser(null);
+    setShowAuth(true);
+  }
+  sessionLostRef.current = onSessionLost;
 
   function toggleVoiceMic() {
     if (voiceHold) {
