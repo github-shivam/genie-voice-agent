@@ -1,0 +1,6 @@
+# Files that run or are read on Linux (EC2, containers) must keep LF line endings, even when
+# checked out on Windows.
+*.sh       text eol=lf
+*.template text eol=lf
+Dockerfile text eol=lf
+*.yml      text eol=lf

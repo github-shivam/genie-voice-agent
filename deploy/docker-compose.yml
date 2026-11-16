@@ -1,0 +1,42 @@
+# Runs Voice AI Genie on the EC2 instance from the images GitHub Actions pushes to ghcr.io.
+# The deploy job copies this file to /opt/genie/docker-compose.yml. Next to it on the server:
+#   .env          TAG (the image version that is running) and ORIGIN_VERIFY_SECRET. Compose reads it.
+#   backend.env   the backend's settings and API keys (from backend/.env.example). Never in git.
+# To build and run locally instead, add docker-compose.build.yml (see docs/deploy.md).
+
+name: genie
+
+services:
+  backend:
+    image: ghcr.io/shivam-avahi/genie-voice-assistant-backend:${TAG:-latest}
+    env_file: ./backend.env
+    volumes:
+      - genie-data:/app/data  # accounts and the session secret
+    restart: unless-stopped
+    # No published ports: only the web container talks to it.
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  web:
+    image: ghcr.io/shivam-avahi/genie-voice-assistant-web:${TAG:-latest}
+    environment:
+      ORIGIN_VERIFY_SECRET: ${ORIGIN_VERIFY_SECRET:-}
+    ports:
+      - "8000:8000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/health"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  genie-data:

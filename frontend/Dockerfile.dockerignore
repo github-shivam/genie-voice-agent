@@ -1,0 +1,11 @@
+# Used for `docker build -f frontend/Dockerfile .` (the build context is the repository root).
+# Send only the frontend sources and the nginx config; never .env files, node_modules or build output.
+*
+!frontend/
+!deploy/nginx/
+frontend/node_modules/
+frontend/dist/
+frontend/public/vad/
+frontend/.env
+frontend/.env.*
+frontend/Dockerfile*

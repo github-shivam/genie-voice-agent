@@ -1,0 +1,102 @@
+# nginx inside the web container (frontend/Dockerfile). It serves the built React app and proxies
+# /api and /health to the backend container, all on port 8000. On EC2, CloudFront sits in front of
+# it and provides HTTPS (see docs/deploy.md).
+#
+# The official nginx image substitutes ORIGIN_VERIFY_SECRET into this file when the container starts
+# (NGINX_ENVSUBST_FILTER keeps it from touching nginx's own $variables).
+
+# The visitor's IP. CloudFront sends it as CloudFront-Viewer-Address ("ip:port", IPv4 or IPv6) and a
+# viewer cannot forge that header. Without CloudFront (a local run) it is the direct peer. Only
+# this single value is passed on as X-Forwarded-For: uvicorn trusts the header, so a chain that a
+# visitor could start would let them pick their own IP and dodge the per-IP rate limits.
+map $http_cloudfront_viewer_address $viewer_ip {
+    "~^(?<addr>.+):\d+$" $addr;
+    default              $remote_addr;
+}
+
+map $http_cloudfront_forwarded_proto $forwarded_proto {
+    ""      $scheme;
+    default $http_cloudfront_forwarded_proto;
+}
+
+# CloudFront adds X-Origin-Verify with this secret to every request it sends here, so requests from
+# anything else (another CloudFront distribution, say) are refused. With an empty secret (local
+# runs) only requests without the header pass, which is every normal request.
+map $http_x_origin_verify $origin_ok {
+    default                    0;
+    "${ORIGIN_VERIFY_SECRET}"  1;
+}
+
+# /health stays open so the deploy job can check the app from the instance itself.
+map $uri $origin_exempt {
+    default  0;
+    /health  1;
+}
+
+server {
+    listen 8000;
+    listen [::]:8000;
+    server_name _;
+    server_tokens off;
+
+    root /usr/share/nginx/html;
+
+    # /api/stt accepts recordings up to 10 MB (MAX_AUDIO_BYTES in backend/app/main.py).
+    client_max_body_size 11m;
+
+    # Docker's DNS. Looking the backend up per request (proxy_pass with a variable) means a
+    # recreated backend container is found at its new address without restarting nginx.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $backend http://backend:8000;
+
+    set $origin_guard "${origin_ok}${origin_exempt}";
+    if ($origin_guard = "00") {
+        return 403;
+    }
+
+    # onnxruntime (voice-activity detection) loads /vad/*.mjs with import(), which needs a
+    # JavaScript type; nginx's mime.types has none for .mjs (.wasm is already application/wasm).
+    include /etc/nginx/mime.types;
+    types {
+        text/javascript  mjs;
+    }
+
+    location / {
+        try_files $uri /index.html;
+    }
+
+    # The page itself must be fetched fresh after a deploy, or it would point at old asset names.
+    location = /index.html {
+        add_header Cache-Control "no-cache" always;
+    }
+
+    # Vite puts a content hash in every file name here, so these can be cached for good
+    # (CloudFront caches this path too).
+    location /assets/ {
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        try_files $uri =404;
+    }
+
+    location /api/ {
+        proxy_pass $backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $viewer_ip;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_set_header X-Origin-Verify "";
+
+        # /api/chat/stream sends newline-delimited JSON events and /api/tts streams MP3 while it is
+        # generated: pass every byte on at once instead of collecting the response first.
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+
+    location = /health {
+        proxy_pass $backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        access_log off;
+    }
+}

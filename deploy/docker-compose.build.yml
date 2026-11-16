@@ -1,0 +1,16 @@
+# Local use only: build the images from this checkout instead of pulling them from ghcr.io.
+#   copy backend\.env deploy\backend.env
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.build.yml up --build
+# Then open http://localhost:8000 (stop any `uvicorn --port 8000` you run for development first).
+
+services:
+  backend:
+    image: genie-backend:local
+    build:
+      context: ../backend
+
+  web:
+    image: genie-web:local
+    build:
+      context: ..
+      dockerfile: frontend/Dockerfile

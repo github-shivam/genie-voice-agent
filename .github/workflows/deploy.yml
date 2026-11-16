@@ -1,0 +1,180 @@
+# Test every push and pull request. On main, also build the two images, push them to ghcr.io and
+# deploy them to the EC2 instance over SSH. Nothing is built or deployed if a test fails.
+# Rollback: Actions > "Test, build and deploy" > Run workflow, with the commit SHA to go back to.
+# Setup (EC2, CloudFront, secrets): docs/deploy.md.
+name: Test, build and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag to deploy without building (a commit SHA that was deployed before). Empty = test, build and deploy this commit."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  BACKEND_IMAGE: ghcr.io/shivam-avahi/genie-voice-assistant-backend
+  WEB_IMAGE: ghcr.io/shivam-avahi/genie-voice-assistant-web
+
+jobs:
+  test:
+    # A rollback redeploys images that were tested when they were built.
+    if: github.event_name != 'workflow_dispatch' || inputs.tag == ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Backend tests
+        working-directory: backend
+        run: |
+          pip install -r requirements.txt
+          python -m pytest
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Frontend tests
+        working-directory: frontend
+        run: |
+          npm ci
+          npm test
+
+  build:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Backend image
+        uses: docker/build-push-action@v7
+        with:
+          context: backend
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.BACKEND_IMAGE }}:${{ github.sha }}
+            ${{ env.BACKEND_IMAGE }}:latest
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
+
+      - name: Web image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: frontend/Dockerfile
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            VITE_VOICE_BARGE_IN=${{ vars.VITE_VOICE_BARGE_IN || 'false' }}
+            VITE_VOICE_INTERRUPT=${{ vars.VITE_VOICE_INTERRUPT || 'true' }}
+          tags: |
+            ${{ env.WEB_IMAGE }}:${{ github.sha }}
+            ${{ env.WEB_IMAGE }}:latest
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
+
+  deploy:
+    needs: [test, build]
+    # After a successful build on main, or for a rollback (which skips test and build).
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && (
+        needs.build.result == 'success' ||
+        (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      TAG: ${{ inputs.tag || github.sha }}
+      EC2_HOST: ${{ secrets.EC2_HOST }}
+      EC2_USER: ${{ secrets.EC2_USER }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check settings
+        run: |
+          if [ -z "$EC2_HOST" ] || [ -z "$EC2_USER" ]; then
+            echo "::error::Set the EC2_HOST, EC2_USER and EC2_SSH_KEY repository secrets (docs/deploy.md)."
+            exit 1
+          fi
+          if ! [[ "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo "::error::Not a valid image tag: $TAG"
+            exit 1
+          fi
+
+      - name: Set up SSH
+        env:
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          if [ -n "$EC2_KNOWN_HOSTS" ]; then
+            # Pinned host key (recommended): the output of `ssh-keyscan -H <host>`.
+            printf '%s\n' "$EC2_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -T 15 -H "$EC2_HOST" > ~/.ssh/known_hosts
+          fi
+          chmod 600 ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host ec2
+            HostName $EC2_HOST
+            User $EC2_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ServerAliveInterval 15
+            ConnectTimeout 20
+          EOF
+
+      - name: Copy the compose file and the settings script
+        run: scp deploy/docker-compose.yml deploy/fetch-backend-env.sh ec2:/opt/genie/
+
+      - name: Log in to ghcr.io on the instance
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        # The token goes over stdin, so it never appears in a command line or the log. It stops
+        # working when this job ends, and the last step logs out anyway.
+        run: |
+          # shellcheck disable=SC2029  # $ACTOR is meant to expand here, on the runner
+          printf '%s' "$GH_TOKEN" | ssh ec2 "docker login ghcr.io -u '$ACTOR' --password-stdin"
+
+      - name: Pull, restart and check health
+        run: |
+          # shellcheck disable=SC2029  # $TAG (checked above) is meant to expand here, on the runner
+          ssh ec2 "bash -s -- '$TAG'" < deploy/remote-deploy.sh
+
+      - name: Log out of ghcr.io on the instance
+        if: always()
+        run: ssh ec2 "docker logout ghcr.io" || true

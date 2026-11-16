@@ -125,6 +125,9 @@ The frontend talks to these routes (the dev server proxies `/api` to the backend
    Open http://localhost:5173 in Chrome. `npm run dev` and `npm run build` first copy the voice-activity model and WebAssembly files into `frontend/public/vad/` (git-ignored); if that fails, voice mode still works and interrupting relies on transcripts alone. The two optional `VITE_VOICE_*` switches live in `frontend/.env` (copy `frontend/.env.example`); restart `npm run dev` after changing them.
 4. Optional: load the sample incidents (see [Live incident updates](#live-incident-updates)) and turn on `INCIDENT_ADMIN_ENABLED` to edit them from the app.
 
+## Deploying to EC2
+Every push to `main` runs both test suites, builds two Docker images (the backend, and nginx serving the built frontend), pushes them to ghcr.io and deploys them to an EC2 instance over SSH (`.github/workflows/deploy.yml`). Nothing is deployed if a test fails. Visitors use CloudFront's `https://dxxxx.cloudfront.net` address, whose trusted certificate lets the microphone work on any device without a domain. CloudFront forwards to nginx on port 8000 of the instance. The settings and API keys that `backend/.env` holds locally are stored in AWS Secrets Manager (secret `genie/backend`). Each deploy reads them through the instance's IAM role into `/opt/genie/backend.env` on the server, so they are never in git, in the images or in GitHub. Accounts live in a Docker volume that deploys never touch. A rollback is a manual run of the workflow with an older commit SHA. The one-time AWS and GitHub setup, day-to-day commands and troubleshooting are in [docs/deploy.md](docs/deploy.md).
+
 ## Configuration (`backend/.env`)
 | Variable | Meaning |
 |---|---|
