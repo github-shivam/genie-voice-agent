@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Runs on the EC2 instance. The GitHub Actions deploy job pipes it over SSH:
 #   ssh ubuntu@<host> "bash -s -- <tag>" < deploy/remote-deploy.sh
-# The job first copies docker-compose.yml and fetch-backend-env.sh to /opt/genie/incoming/ and logs
-# in to ghcr.io. /opt/genie/.env must exist. The script rewrites backend.env from Secrets Manager
+# The job first copies docker-compose.yml (from the commit whose images are deployed, which for a
+# rollback is an older one) and fetch-backend-env.sh to /opt/genie/incoming/ and logs in to ghcr.io.
+# /opt/genie/.env must exist. The script rewrites backend.env from Secrets Manager
 # when BACKEND_SECRET_ID is set in .env, and otherwise uses the hand-written backend.env.
 #
 # TAG in .env always names the last version that passed the health check. If the new version does
 # not become healthy, the script puts the previous docker-compose.yml and TAG back, starts them
-# again and exits with an error. It never touches the accounts volume.
+# again and exits with an error. After a healthy deploy it deletes the images of all other versions.
+# It never touches the accounts volume.
 set -euo pipefail
 
 TAG="${1:?usage: remote-deploy.sh <image-tag>}"
@@ -108,4 +110,15 @@ else
 fi
 rm -f docker-compose.yml.prev
 docker compose ps
+
+# Delete the images of every other version. `docker image prune` only deletes untagged images, and
+# each deploy leaves its :<sha> images tagged, so they would pile up until the disk is full. Only
+# the version now running is kept: the next deploy rolls back to it with --pull never. Older ones
+# are on ghcr.io. Docker refuses to delete an image that a container still uses.
+for repo in $(docker compose config --images | sed 's/:[^:/]*$//' | sort -u); do
+  docker image ls --format '{{.Tag}}' "$repo" | while read -r old; do
+    case "$old" in "$TAG" | "<none>") continue ;; esac
+    docker image rm "$repo:$old" >/dev/null || echo "Could not delete $repo:$old" >&2
+  done
+done
 docker image prune -f >/dev/null

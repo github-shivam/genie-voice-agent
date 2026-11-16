@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Image tag to deploy without building (a commit SHA that was deployed before). Empty = test, build and deploy this commit."
+        description: "Version to deploy without building: the full 40-character SHA of a commit that was deployed before. Empty = test, build and deploy this commit."
         required: false
         default: ""
 
@@ -153,8 +153,28 @@ jobs:
             echo "::error::Set the EC2_HOST, EC2_USER and EC2_SSH_KEY repository secrets (docs/deploy.md)."
             exit 1
           fi
-          if ! [[ "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
-            echo "::error::Not a valid image tag: $TAG"
+          # The images are tagged with the full commit SHA, and the compose file comes from that commit.
+          if ! [[ "$TAG" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::tag must be a full 40-character commit SHA, not: $TAG"
+            exit 1
+          fi
+
+      - name: Check out the compose file of the version being deployed
+        # A rollback runs this workflow and its scripts from main, but the images are older. They
+        # must run with the compose file they were built with, not main's (which may set variables,
+        # networks or health checks the old images don't know). For a normal deploy it is this
+        # commit's own file.
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          path: release
+          sparse-checkout: deploy/docker-compose.yml
+          sparse-checkout-cone-mode: false
+
+      - name: Check the compose file
+        run: |
+          if [ ! -f release/deploy/docker-compose.yml ]; then
+            echo "::error::Commit $TAG has no deploy/docker-compose.yml, so it was never deployed and has no images."
             exit 1
           fi
 
@@ -186,10 +206,13 @@ jobs:
 
       - name: Copy the compose file and the settings script
         # To incoming/, not over the running copies: remote-deploy.sh installs them and puts the
-        # previous compose file back if the new version fails its health check.
+        # previous compose file back if the new version fails its health check. The compose file is
+        # the deployed version's; fetch-backend-env.sh and remote-deploy.sh are main's, because they
+        # are the deploy itself and must match the steps of this workflow (older remote-deploy.sh
+        # versions expect the files somewhere else).
         run: |
           ssh ec2 "mkdir -p /opt/genie/incoming"
-          scp deploy/docker-compose.yml deploy/fetch-backend-env.sh ec2:/opt/genie/incoming/
+          scp release/deploy/docker-compose.yml deploy/fetch-backend-env.sh ec2:/opt/genie/incoming/
 
       - name: Log in to ghcr.io on the instance
         env:

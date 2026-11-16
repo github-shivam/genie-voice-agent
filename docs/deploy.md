@@ -33,7 +33,7 @@ Everything is in `/opt/genie`:
 
 | File | What it is | Written by |
 |---|---|---|
-| `docker-compose.yml` | Copy of `deploy/docker-compose.yml` | Every deploy (copied to `incoming/` first, and put back if the deploy fails) |
+| `docker-compose.yml` | Copy of `deploy/docker-compose.yml` from the commit whose images are running (for a rollback, the older commit's) | Every deploy (copied to `incoming/` first, and put back if the deploy fails) |
 | `fetch-backend-env.sh` | Copy of `deploy/fetch-backend-env.sh`: writes `backend.env` from Secrets Manager | Every deploy (via `incoming/`) |
 | `.env` | `TAG` (the last version that passed the health check), `ORIGIN_VERIFY_SECRET`, `BACKEND_SECRET_ID` (the secret's name, `genie/backend`) and `BACKEND_SECRET_REGION` (empty = the instance's region) | `ec2-setup.sh` once; deploys update `TAG` only, and only once the new version is healthy |
 | `backend.env` | The backend settings and API keys, copied from the secret (mode 600) | Every deploy, from Secrets Manager. Don't edit it: the next deploy overwrites it |
@@ -224,7 +224,8 @@ docker compose exec backend python -m scripts.seed_incidents
 
 ## Everyday use
 - **Deploy**: push to `main`. The new version is live a few minutes later; watch it under the repository's **Actions** tab.
-- **Roll back**: a deploy that fails its health check rolls itself back to the version in `TAG` in `/opt/genie/.env`. To go back to an older version by choice: Actions → **Test, build and deploy** → **Run workflow** on `main`, with `tag` set to the commit SHA to go back to (any commit that was deployed before; its images are on ghcr.io). That skips test and build.
+- **Roll back**: a deploy that fails its health check rolls itself back to the version in `TAG` in `/opt/genie/.env`. To go back to an older version by choice: Actions → **Test, build and deploy** → **Run workflow** on `main`, with `tag` set to the full 40-character SHA of the commit to go back to (any commit that was deployed before; its images are on ghcr.io). That skips test and build. The old images run with that commit's `docker-compose.yml`; the deploy scripts (`remote-deploy.sh`, `fetch-backend-env.sh`) are always main's.
+- **Disk**: after each healthy deploy, the instance deletes the images of every other version and keeps only the one running. Older versions are pulled again from ghcr.io when you roll back to them.
 - **Logs**: `cd /opt/genie && docker compose logs -f backend` (or `web` for nginx). Logs are capped at 5 × 10 MB per container.
 - **Change a setting**: edit the `genie/backend` secret in Secrets Manager (**Retrieve secret value** → **Edit** → **Save**). Then either re-run the workflow (Actions → **Run workflow**, with `tag` set to the SHA that is running, so nothing is rebuilt) or run this on the instance:
   ```
@@ -276,5 +277,6 @@ Open http://localhost:8000. It is the same port as `uvicorn --port 8000`, so sto
 | Deploy job: `a value cannot contain a single quote` | A key/value entry contains `'`. Change the value, or store the settings as plaintext `.env` instead |
 | Deploy job: `aws is not installed` | Run `sudo bash ec2-setup.sh` again; it installs the AWS CLI |
 | Deploy job: `did not become healthy`, then `Rolled back` | The new version is broken; the previous one is running again. The log above the rollback shows `docker compose ps` and the last 100 log lines of the failed version |
-| Deploy job: `The rollback ... did not become healthy either` | Both versions fail. Run `docker compose ps` and `docker compose logs` on the instance. A common cause is the previous images no longer being on the instance (`docker image ls`) |
+| Deploy job: `The rollback ... did not become healthy either` | Both versions fail. Run `docker compose ps` and `docker compose logs` on the instance. A common cause is the previous images no longer being on the instance (`docker image ls`), for example after a manual `docker image rm` |
+| Deploy job: `tag must be a full 40-character commit SHA` | The `tag` input of a manual run is a short SHA or a name. Copy the full SHA from the commit page |
 | Deploy job: `denied` when pulling | The workflow needs `packages: read` (it has it). Check the packages' **Manage Actions access** includes this repository |
