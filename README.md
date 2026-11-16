@@ -134,6 +134,7 @@ The frontend talks to these routes (the dev server proxies `/api` to the backend
 | `ELEVENLABS_TTS_STREAM` | `true` streams audio as it is generated; `false` sends the whole clip (use if `/stream` rejects the model) |
 | `ELEVENLABS_LANGUAGE_CODE`, `ELEVENLABS_KEYTERMS` | Optional language hint and terms to bias transcription (keyterms add STT cost) |
 | `RATE_LIMIT_PER_MINUTE` | Per-IP cap on `/api/tts`, `/api/stt` and `/api/stt/token` (default 60; a voice turn makes several `/api/tts` calls) |
+| `CHAT_RATE_LIMIT_PER_MINUTE` | Per-IP cap on questions to `/api/chat` and `/api/chat/stream` together, each of which makes several Bedrock calls (default 20) |
 | `FRONTEND_ORIGIN` | Origin of the React app, allowed by CORS with the login cookie (default `http://localhost:5173`) |
 | `AUTH_REQUIRED` | `true` refuses guests on the chat, voice and speech endpoints, and the page opens at the sign-in card with no "Continue as guest" (default `false`). Restart the backend after changing it |
 | `USERS_DB_PATH`, `SESSION_SECRET`, `SESSION_DAYS`, `SESSION_COOKIE_SECURE` | Account storage and the login cookie; leave the secret empty to generate one. Set `SESSION_COOKIE_SECURE=true` behind HTTPS |

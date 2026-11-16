@@ -20,7 +20,7 @@ from .config import get_settings
 from .conversation import conversation
 from .incident_sources import IncidentSourceError
 from .pipeline import run_chat
-from .rate_limit import limit_requests
+from .rate_limit import limit_chat, limit_requests
 from .schemas import (
     ChatRequest,
     ChatResponse,
@@ -140,11 +140,11 @@ def greeting(hour: int | None = Query(default=None, ge=0, le=23), user=Depends(c
     )
 
 
-@app.post("/api/chat", response_model=ChatResponse)
+@app.post("/api/chat", response_model=ChatResponse, dependencies=[Depends(limit_chat)])
 def chat(req: ChatRequest, user=Depends(current_user)):
     try:
         with conversation(req.history), personalize.use(_address(req, user)):
-            return run_chat(req.message.strip(), req.incident_context)
+            return run_chat(req.message, req.incident_context)  # already stripped (ChatRequest)
     except (IncidentSourceError, BotoCoreError, ClientError) as e:
         raise _chat_error(e)
 
@@ -153,7 +153,7 @@ def chat(req: ChatRequest, user=Depends(current_user)):
 DISCONNECT_POLL_SECS = 0.5
 
 
-@app.post("/api/chat/stream")
+@app.post("/api/chat/stream", dependencies=[Depends(limit_chat)])
 async def chat_stream(req: ChatRequest, request: Request, user=Depends(current_user)):
     """Same answer as /api/chat, sent as newline-delimited JSON events while it is written.
 
@@ -173,7 +173,7 @@ async def chat_stream(req: ChatRequest, request: Request, user=Depends(current_u
     something else, or left) the turn is cancelled: the worker stops at its next checkpoint and
     closes the model's stream, so nothing more is paid for.
     """
-    message = req.message.strip()
+    message = req.message  # already stripped (ChatRequest)
     events: queue.Queue[dict | None] = queue.Queue()
     state = turn.TurnState()
     address = _address(req, user)

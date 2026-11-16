@@ -282,9 +282,9 @@ class _Clock:
 
 
 def _talker(address):
-    state, events = turn.TurnState(), []
+    state, events = turn.TurnState(_Clock()), []
     state.finished.set()
-    return Talker(state, events.append, _Clock(), address=address), state, events
+    return Talker(state, events.append, address=address), state, events
 
 
 def _model(monkeypatch, result):
@@ -374,7 +374,7 @@ def test_the_second_waiting_line_may_thank_the_person_by_name(monkeypatch):
     state.finished.clear()
     monkeypatch.setattr(talker, "WAITING_AT_SECS", (0.0, 0.0))
     ticks = iter(range(100, 10_000, 10))  # time passes between the two lines
-    t.clock = lambda: next(ticks)
+    state.clock = lambda: next(ticks)
     t._wait_and_reassure()
     assert [e["text"] for e in events] == [
         talker.WAITING_LINES[0],

@@ -78,6 +78,8 @@ class Settings(BaseSettings):
     # Per-IP cap on the endpoints that spend ElevenLabs credits. A voice turn can make several
     # /api/tts calls (acknowledgement, progress lines, answer).
     rate_limit_per_minute: int = 60
+    # Per-IP cap on /api/chat and /api/chat/stream, each of which makes several Bedrock calls.
+    chat_rate_limit_per_minute: int = 20
 
 
 @lru_cache

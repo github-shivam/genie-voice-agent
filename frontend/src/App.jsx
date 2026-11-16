@@ -404,7 +404,13 @@ export default function App() {
   async function resetConversation() {
     abortChatRef.current?.abort(); // an answer for the previous person must not arrive here
     turnRef.current++;
-    await closeVoice();
+    try {
+      await closeVoice();
+    } catch (e) {
+      // Voice mode is shut regardless (closeVoice clears that state first); what follows must still
+      // run, or the previous person's chat would stay on screen.
+      console.warn("[voice] could not stop the recorder cleanly", e);
+    }
     setMessages([]);
     setStatus("");
     setStreaming(false);

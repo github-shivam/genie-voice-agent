@@ -148,6 +148,17 @@ export function useRealtimeScribe({ onCommitted, onFallback, onError }) {
     if (attemptRef.current !== attempt) return; // cancelled while the token was loading
     const [{ token, language_code, keyterms }, { CommitStrategy, RealtimeEvents, Scribe }] = loaded;
 
+    try {
+      connect(token, language_code, keyterms, { CommitStrategy, RealtimeEvents, Scribe });
+    } catch (e) {
+      // Connecting can throw at once (no microphone API, a bad option). Undo `listening` and any
+      // half-open connection, so the caller's fallback to record-and-upload can start.
+      teardown();
+      throw e;
+    }
+  }
+
+  function connect(token, language_code, keyterms, { CommitStrategy, RealtimeEvents, Scribe }) {
     const conn = Scribe.connect({
       token,
       modelId: "scribe_v2_realtime",

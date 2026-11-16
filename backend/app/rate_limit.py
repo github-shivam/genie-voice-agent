@@ -32,6 +32,7 @@ class RateLimiter:
 
 _limiter: RateLimiter | None = None
 _auth_limiter: RateLimiter | None = None
+_chat_limiter: RateLimiter | None = None
 
 
 def _host(request: Request) -> str:
@@ -45,6 +46,17 @@ def limit_requests(request: Request) -> None:
         _limiter = RateLimiter(get_settings().rate_limit_per_minute)
     if not _limiter.allow(_host(request)):
         raise HTTPException(429, "Too many requests. Please wait a moment and try again.")
+
+
+def limit_chat(request: Request) -> None:
+    """FastAPI dependency for the chat routes. Each question makes several paid Bedrock calls
+    (routing, retrieval, the answer, maybe a rewrite, and the talker for voice), so it has its own
+    budget, separate from the speech endpoints a voice turn calls several times."""
+    global _chat_limiter
+    if _chat_limiter is None:
+        _chat_limiter = RateLimiter(get_settings().chat_rate_limit_per_minute)
+    if not _chat_limiter.allow(_host(request)):
+        raise HTTPException(429, "Too many questions. Please wait a moment and try again.")
 
 
 def limit_auth(request: Request) -> None:

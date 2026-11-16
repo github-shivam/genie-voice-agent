@@ -15,6 +15,15 @@ def _no_speculative_retrieval(monkeypatch):
     monkeypatch.setattr(pipeline, "_speculate", lambda question: None)
 
 
+@pytest.fixture(autouse=True)
+def _fresh_rate_limits(monkeypatch):
+    """Each test starts with empty per-IP budgets; the suite would otherwise share them."""
+    from app import rate_limit
+
+    for name in ("_limiter", "_chat_limiter", "_auth_limiter"):
+        monkeypatch.setattr(rate_limit, name, None)
+
+
 @pytest.fixture
 def accounts(monkeypatch, tmp_path):
     """A real accounts setup in a throwaway folder: its own SQLite file and session secret."""
@@ -29,7 +38,6 @@ def accounts(monkeypatch, tmp_path):
         monkeypatch.setattr(module, "get_settings", lambda: s)
     sessions._secret.cache_clear()
     monkeypatch.setattr(rate_limit, "get_settings", lambda: s)
-    monkeypatch.setattr(rate_limit, "_auth_limiter", None)
     yield s
     sessions._secret.cache_clear()
 

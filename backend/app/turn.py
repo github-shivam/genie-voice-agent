@@ -24,13 +24,16 @@ class TurnCancelled(Exception):
 
 
 class TurnState:
-    def __init__(self):
+    def __init__(self, clock: Callable[[], float] = time.monotonic):
+        # Every time in a turn is read from this one clock (tests pass a fake one), so the start,
+        # the elapsed time and the talker's gaps between lines are all on the same timeline.
+        self.clock = clock
         self.lock = threading.Lock()
         self.owner: str | None = None  # "worker" or "talker": who answers this turn
         self.cancelled = threading.Event()
         self.finished = threading.Event()  # the turn is over; background talking stops
         self.abandoned = threading.Event()  # the browser went away; nothing more is to be sent
-        self.started = time.monotonic()
+        self.started = clock()
 
     def claim(self, who: str) -> bool:
         """Take the turn if nobody has. True when `who` now owns it (or already did)."""
@@ -48,8 +51,12 @@ class TurnState:
         self.cancelled.set()
         self.finished.set()
 
+    def elapsed(self) -> float:
+        """Seconds since the turn started."""
+        return self.clock() - self.started
+
     def elapsed_ms(self) -> int:
-        return int((time.monotonic() - self.started) * 1000)
+        return int(self.elapsed() * 1000)
 
 
 _is_cancelled: ContextVar[Callable[[], bool] | None] = ContextVar("turn_cancelled", default=None)

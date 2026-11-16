@@ -123,10 +123,11 @@ class Clock:
 
 @pytest.fixture
 def agent():
-    state, events, clock = turn.TurnState(), [], Clock()
+    clock = Clock()
+    state, events = turn.TurnState(clock), []
     state.finished.set()  # nothing to wait for, so the "still working" loop returns at once
     address = personalize.Address(None, hour=10)  # a guest, in the morning
-    return Talker(state, events.append, clock, address=address), state, events, clock
+    return Talker(state, events.append, address=address), state, events, clock
 
 
 def _classify(monkeypatch, result):
@@ -266,6 +267,37 @@ def test_still_working_lines_follow_the_wait(agent, monkeypatch):
     clock.now = 200  # a long quiet gap later, the first threshold speaks again
     t._wait_and_reassure()
     assert [e["kind"] for e in events] == ["waiting", "waiting"]
+
+
+def test_the_acknowledgement_deadline_is_read_from_the_turns_clock(agent, monkeypatch):
+    t, state, events, clock = agent
+    clock.now = talker.MAX_ACK_DELAY_SECS + 1  # only the injected clock says it is late
+    _classify(monkeypatch, TalkerTurn("question", "Sure."))
+    t.run("q", None)
+    assert events == []
+
+
+def test_the_waiting_thresholds_are_read_from_the_turns_clock(agent):
+    t, state, events, clock = agent
+    first = talker.WAITING_AT_SECS[0]
+    # `finished` is set, so a threshold still ahead returns at once instead of really waiting.
+    clock.now = first - 1
+    t._wait_and_reassure()
+    assert events == []  # not yet due on the turn's clock
+    clock.now = first + 0.1  # due on the turn's clock, though no real time has passed
+    t._wait_and_reassure()
+    assert [(e["kind"], e["text"]) for e in events] == [("waiting", talker.WAITING_LINES[0])]
+
+
+def test_the_gap_between_lines_and_the_thresholds_share_one_timeline(agent):
+    t, state, events, clock = agent
+    clock.now = talker.WAITING_AT_SECS[0] + 0.1
+    assert t._say("ack", "Sure.")  # just said something
+    t._wait_and_reassure()
+    assert [e["kind"] for e in events] == ["ack"]  # too close to the line before it
+    clock.now += talker.MIN_GAP_SECS
+    t._wait_and_reassure()
+    assert [e["kind"] for e in events] == ["ack", "waiting"]
 
 
 def test_still_working_stops_when_the_turn_finishes():

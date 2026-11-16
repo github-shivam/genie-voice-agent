@@ -70,8 +70,9 @@ export default function AuthScreen({ onSignedIn, onGuest, onClose }) {
     setFormError("");
     if (Object.keys(found).length) return;
     setBusy(true);
+    let user;
     try {
-      const user =
+      user =
         mode === "signup"
           ? await signup({
               name: fields.name.trim(),
@@ -80,9 +81,19 @@ export default function AuthScreen({ onSignedIn, onGuest, onClose }) {
               confirm_password: fields.confirm,
             })
           : await login({ username: fields.username.trim(), password: fields.password });
-      onSignedIn(user);
     } catch (err) {
       setFormError(err.message);
+      setBusy(false);
+      return;
+    }
+    // The account is signed in on the server from here on, so a failure below is not a wrong
+    // password: say so, and never leave the form stuck on "One moment…".
+    try {
+      await onSignedIn(user);
+    } catch (err) {
+      console.error("[auth] signed in, but the app could not switch over", err);
+      setFormError("You are signed in, but the page could not switch over. Please reload it.");
+    } finally {
       setBusy(false);
     }
   }

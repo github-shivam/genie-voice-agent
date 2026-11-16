@@ -12,7 +12,6 @@ always comes from the worker, so it stays grounded in the knowledge base or the 
 import hashlib
 import logging
 import re
-import time
 from dataclasses import dataclass
 from typing import Callable
 
@@ -145,15 +144,18 @@ class Talker:
         self,
         state: TurnState,
         emit: Callable[[dict], None],
-        clock: Callable[[], float] = time.monotonic,
         address: personalize.Address | None = None,
     ):
         self.state = state
         self.emit = emit
-        self.clock = clock
         self.address = address or personalize.current()
-        self._last_said = clock()  # when the turn started or the talker last spoke
+        self._last_said = self.clock()  # when the turn started or the talker last spoke
         self._progress_lines = 0
+
+    def clock(self) -> float:
+        """The turn's clock, so the gaps between lines and the time since the turn started can
+        never disagree."""
+        return self.state.clock()
 
     def _say(self, kind: str, text: str) -> bool:
         """Emit a line unless the turn already has an answer. Returns whether it was sent."""
@@ -190,7 +192,8 @@ class Talker:
         for i, at in enumerate(WAITING_AT_SECS):
             if self.state.owner is not None or self.state.abandoned.is_set():
                 return
-            remaining = at - (time.monotonic() - self.state.started)
+            remaining = at - self.state.elapsed()
+            # Waiting itself is real time (an Event); a fake clock only decides how long.
             if remaining > 0 and self.state.finished.wait(remaining):
                 return
             if self.state.owner is not None:
@@ -227,7 +230,7 @@ class Talker:
             ack = clean_ack(turn.ack, self.address.name, bool(name)) if turn else ""
             ack = ack or canned_ack(question, name)
             said = False
-            if time.monotonic() - self.state.started <= MAX_ACK_DELAY_SECS:
+            if self.state.elapsed() <= MAX_ACK_DELAY_SECS:
                 said = self._say("ack", ack)
             if name and not (said and personalize.mentions(ack, name)):
                 self.address.give_back()  # the name was not actually said, so it is still due

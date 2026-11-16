@@ -1,6 +1,6 @@
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 
 class HistoryTurn(BaseModel):
@@ -9,7 +9,9 @@ class HistoryTurn(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    message: str = Field(min_length=1, max_length=2000)
+    # Stripped before the length checks, so a message of only spaces is a 422 and never reaches
+    # the router, the Knowledge Base or the model as an empty question.
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     # Incident discussed in the previous answer, so follow-ups need not repeat its number.
     incident_context: str | None = Field(default=None, pattern=r"^INC\d{7}$")
     # Earlier turns, oldest first, so follow-ups such as "tell me more" make sense. The
