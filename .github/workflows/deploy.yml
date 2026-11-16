@@ -18,6 +18,16 @@ on:
 permissions:
   contents: read
 
+# One run at a time per branch, in the order they were started. Without this, two quick pushes to
+# main test and build side by side, and whichever finishes last pushes :latest and deploys last,
+# even when it is the older commit. GitHub keeps at most one run waiting per group: a newer push
+# (or rollback) cancels the waiting one, so main always ends on the newest commit. A run that has
+# started is never cancelled, so a deploy is never cut off halfway. Pull requests get their own
+# group per PR and never wait for main.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   BACKEND_IMAGE: ghcr.io/shivam-avahi/genie-voice-assistant-backend
   WEB_IMAGE: ghcr.io/shivam-avahi/genie-voice-assistant-web
@@ -29,6 +39,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+
+      - name: nginx config
+        # Starts the same base image as frontend/Dockerfile with the same entrypoint scripts, so the
+        # template is filled in as on EC2, then runs nginx -t. The secret has the real length (64
+        # characters, openssl rand -hex 32): a shorter one hid the map_hash_bucket_size limit.
+        # Also checks the local-run case (empty secret with ALLOW_NO_ORIGIN_SECRET=1).
+        run: |
+          install -m 755 deploy/nginx/require-origin-secret.sh "$RUNNER_TEMP/05-require-origin-secret.sh"
+          check() {
+            docker run --rm \
+              -e 'NGINX_ENVSUBST_FILTER=^ORIGIN_VERIFY_SECRET$' \
+              -v "$PWD/deploy/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro" \
+              -v "$RUNNER_TEMP/05-require-origin-secret.sh:/docker-entrypoint.d/05-require-origin-secret.sh:ro" \
+              "$@" nginx:alpine nginx -t
+          }
+          check -e "ORIGIN_VERIFY_SECRET=$(openssl rand -hex 32)"
+          check -e ORIGIN_VERIFY_SECRET= -e ALLOW_NO_ORIGIN_SECRET=1
 
       - uses: actions/setup-python@v7
         with:
@@ -158,7 +185,11 @@ jobs:
           EOF
 
       - name: Copy the compose file and the settings script
-        run: scp deploy/docker-compose.yml deploy/fetch-backend-env.sh ec2:/opt/genie/
+        # To incoming/, not over the running copies: remote-deploy.sh installs them and puts the
+        # previous compose file back if the new version fails its health check.
+        run: |
+          ssh ec2 "mkdir -p /opt/genie/incoming"
+          scp deploy/docker-compose.yml deploy/fetch-backend-env.sh ec2:/opt/genie/incoming/
 
       - name: Log in to ghcr.io on the instance
         env:

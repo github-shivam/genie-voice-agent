@@ -25,12 +25,13 @@ RUN npm run build
 FROM nginx:alpine
 
 # The official image fills in templates/*.template into conf.d/ when it starts. Only this variable
-# is substituted, so nginx's own $variables in the template are left alone. Empty = the
-# X-Origin-Verify check lets every request through (local runs); on EC2 it holds the secret that
-# CloudFront sends.
+# is substituted, so nginx's own $variables in the template are left alone. ORIGIN_VERIFY_SECRET is
+# the secret CloudFront sends. The container refuses to start while it is empty, unless
+# ALLOW_NO_ORIGIN_SECRET=1 (local runs only; see deploy/nginx/require-origin-secret.sh).
 ENV NGINX_ENVSUBST_FILTER=^ORIGIN_VERIFY_SECRET$ \
     ORIGIN_VERIFY_SECRET=
 
+COPY --chmod=755 deploy/nginx/require-origin-secret.sh /docker-entrypoint.d/05-require-origin-secret.sh
 COPY deploy/nginx/default.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /src/dist /usr/share/nginx/html
 

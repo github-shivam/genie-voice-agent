@@ -5,7 +5,7 @@ sysparm_display_value=all every field as {"value", "display_value"}. The helpers
 accept all three, so records from DynamoDB and from the real API go through one path.
 """
 
-import re
+import string
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -29,6 +29,28 @@ HOLD_REASONS = {
     "3": "Awaiting Problem",
     "4": "Awaiting Vendor",
     "5": "Awaiting Change",
+}
+
+
+# The states a person can ask to list incidents by, and the ServiceNow codes each covers.
+# A closed incident was resolved first, so "resolved" includes it.
+STATE_FILTERS = {
+    "open": ("1", "2", "3"),
+    "new": ("1",),
+    "in_progress": ("2",),
+    "on_hold": ("3",),
+    "resolved": ("6", "7"),
+    "closed": ("7",),
+    "canceled": ("8",),
+}
+STATE_FILTER_WORDS = {
+    "open": "open",
+    "new": "new",
+    "in_progress": "in-progress",
+    "on_hold": "on-hold",
+    "resolved": "resolved",
+    "closed": "closed",
+    "canceled": "canceled",
 }
 
 
@@ -76,12 +98,25 @@ class IncidentContext:
     notes: list[WorkNote] = field(default_factory=list)  # oldest first
 
 
-_TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+_TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
+_TIMESTAMP_LEN = len("2026-01-31 23:59:59")
+
+
+def _is_timestamp(value: str) -> bool:
+    # The length check keeps unpadded values ("2026-1-5 ...") out: strptime accepts them, but
+    # they would not compare correctly as strings.
+    if len(value) != _TIMESTAMP_LEN:
+        return False
+    try:
+        datetime.strptime(value, _TIMESTAMP_FORMAT)
+    except ValueError:
+        return False
+    return True
 
 
 def _latest_timestamp(*values: str) -> str:
     """The newest well-formed "YYYY-MM-DD HH:MM:SS" among `values`, or "" if none."""
-    return max((v for v in values if _TIMESTAMP_RE.match(v)), default="")
+    return max((v for v in values if _is_timestamp(v)), default="")
 
 
 def build_context(incident: dict, notes_newest_first: list[dict]) -> IncidentContext:
@@ -138,7 +173,13 @@ _STOPWORDS = frozenset(
     status latest update updates resolved resolve fixed fix progress happening going
     team teams action actions taken done blocking blocked waiting involved""".split()
 )
-_WORD_RE = re.compile(r"[a-z0-9]+")
+_WORD_CHARS = frozenset(string.ascii_lowercase + string.digits)
+
+
+def _words(text: str) -> list[str]:
+    """The runs of a-z and 0-9 in `text` (lowercased); everything else separates words."""
+    cleaned = "".join(c if c in _WORD_CHARS else " " for c in text.lower())
+    return cleaned.split()
 
 
 def _stem(word: str) -> str:
@@ -146,7 +187,7 @@ def _stem(word: str) -> str:
 
 
 def _tokens(text: str) -> set[str]:
-    return {_stem(w) for w in _WORD_RE.findall(text.lower()) if w not in _STOPWORDS}
+    return {_stem(w) for w in _words(text) if w not in _STOPWORDS}
 
 
 def find_by_name(question: str, incidents: list[dict], incident_word: bool) -> list[dict]:
@@ -179,6 +220,26 @@ def find_by_name(question: str, incidents: list[dict], incident_word: bool) -> l
     if best < (2 if incident_word else 3):
         return []
     return [inc for s, inc in scored if s == best]
+
+
+def _squash(text: str) -> str:
+    return "".join(c for c in text.lower() if c in _WORD_CHARS)
+
+
+def filter_incidents(
+    incidents: list[dict], state: str = "", priority: str = "", group: str = ""
+) -> list[dict]:
+    """The incidents in `state` (a STATE_FILTERS key), with `priority` ("1".."5") and an
+    assignment group containing `group`. An empty filter matches everything."""
+    codes = STATE_FILTERS.get(state)
+    wanted_group = _squash(group)
+    return [
+        inc
+        for inc in incidents
+        if (not codes or raw_value(inc.get("state")) in codes)
+        and (not priority or raw_value(inc.get("priority")) == priority)
+        and (not wanted_group or wanted_group in _squash(label(inc.get("assignment_group"))))
+    ]
 
 
 def render(ctx: IncidentContext, now: datetime | None = None) -> str:

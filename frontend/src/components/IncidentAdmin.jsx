@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { adminAddNote, adminIncident, adminIncidents, adminUpdate } from "../api.js";
 
 const STATES = [
@@ -56,18 +56,29 @@ export default function IncidentAdmin({ onClose, onAsk }) {
   const [note, setNote] = useState({ value: "", element: "work_notes", by: "" });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(null); // { error, text }
+  // The incident selected right now, readable from async callbacks that closed over an older render.
+  const selectedRef = useRef(null);
+
+  function select(number) {
+    selectedRef.current = number;
+    setSelected(number);
+  }
+
+  function updateRow(incident) {
+    setIncidents((list) => list.map((i) => (i.number === incident.number ? incident : i)));
+  }
 
   function show(d) {
     setDetail(d);
     setDraft(toDraft(d.incident));
-    setIncidents((list) => list.map((i) => (i.number === d.incident.number ? d.incident : i)));
+    updateRow(d.incident);
   }
 
   useEffect(() => {
     adminIncidents()
       .then((rows) => {
         setIncidents(rows);
-        if (rows.length) setSelected(rows[0].number);
+        if (rows.length) select(rows[0].number);
       })
       .catch((e) => setMessage({ error: true, text: e.message }));
   }, []);
@@ -85,15 +96,26 @@ export default function IncidentAdmin({ onClose, onAsk }) {
     };
   }, [selected]);
 
+  // Runs a save for the selected incident. If the user selects a different incident before it
+  // finishes, the result must not replace that incident's form: only the list row is refreshed,
+  // and the message names the incident it was about.
   async function run(action, success) {
+    const target = selected;
+    const stillSelected = () => selectedRef.current === target;
     setBusy(true);
     setMessage(null);
     try {
-      show(await action());
-      setMessage({ error: false, text: success });
+      const d = await action();
+      if (stillSelected()) {
+        show(d);
+        setMessage({ error: false, text: success });
+      } else {
+        updateRow(d.incident);
+        setMessage({ error: false, text: `${target}: ${success}` });
+      }
       return true;
     } catch (e) {
-      setMessage({ error: true, text: e.message });
+      setMessage({ error: true, text: stillSelected() ? e.message : `${target}: ${e.message}` });
       return false;
     } finally {
       setBusy(false);
@@ -112,7 +134,8 @@ export default function IncidentAdmin({ onClose, onAsk }) {
     const body = { value: note.value.trim(), element: note.element };
     if (note.by.trim()) body.by = note.by.trim();
     if (await run(() => adminAddNote(selected, body), "Note added to DynamoDB.")) {
-      setNote((n) => ({ ...n, value: "" }));
+      // Clear only the text that was sent, not anything typed since (possibly for another incident).
+      setNote((n) => (n.value.trim() === body.value ? { ...n, value: "" } : n));
     }
   }
 
@@ -135,7 +158,7 @@ export default function IncidentAdmin({ onClose, onAsk }) {
               <button
                 type="button"
                 className={i.number === selected ? "selected" : ""}
-                onClick={() => setSelected(i.number)}
+                onClick={() => select(i.number)}
               >
                 <span className="admin-num">{i.number}</span>
                 <span className="admin-title">{i.short_description}</span>

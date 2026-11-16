@@ -1,6 +1,7 @@
 # Runs Voice AI Genie on the EC2 instance from the images GitHub Actions pushes to ghcr.io.
 # The deploy job copies this file to /opt/genie/docker-compose.yml. Next to it on the server:
-#   .env          TAG (the image version that is running) and ORIGIN_VERIFY_SECRET. Compose reads it.
+#   .env          TAG (the image version that is running), ORIGIN_VERIFY_SECRET and, only if the
+#                 default clashes with another network, GENIE_SUBNET. Compose reads it.
 #   backend.env   the backend's settings and API keys (from backend/.env.example). Never in git.
 # To build and run locally instead, add docker-compose.build.yml (see docs/deploy.md).
 
@@ -10,6 +11,11 @@ services:
   backend:
     image: ghcr.io/shivam-avahi/genie-voice-assistant-backend:${TAG:-latest}
     env_file: ./backend.env
+    environment:
+      # Believe X-Forwarded-For/-Proto only from this network, which holds nginx and the backend
+      # and nothing else. Must equal the subnet under `networks` below.
+      FORWARDED_ALLOW_IPS: ${GENIE_SUBNET:-172.30.250.0/24}
+    networks: [proxy]
     volumes:
       - genie-data:/app/data  # accounts and the session secret
     restart: unless-stopped
@@ -24,6 +30,7 @@ services:
     image: ghcr.io/shivam-avahi/genie-voice-assistant-web:${TAG:-latest}
     environment:
       ORIGIN_VERIFY_SECRET: ${ORIGIN_VERIFY_SECRET:-}
+    networks: [proxy]
     ports:
       - "8000:8000"
     depends_on:
@@ -37,6 +44,13 @@ services:
       start_period: 5s
     restart: unless-stopped
     logging: *logging
+
+networks:
+  # A fixed subnet, so the backend can name the only senders whose forwarded headers it believes.
+  proxy:
+    ipam:
+      config:
+        - subnet: ${GENIE_SUBNET:-172.30.250.0/24}
 
 volumes:
   genie-data:

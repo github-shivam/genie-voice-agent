@@ -31,6 +31,9 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
 
 # --proxy-headers: take the client IP and scheme from nginx's X-Forwarded-For/-Proto, so the per-IP
-# rate limits see each visitor rather than nginx. Trusting every sender is safe because this port is
-# not published: only the nginx container can reach it, and nginx sets X-Forwarded-For itself.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]
+# rate limits see each visitor rather than nginx. Only senders in FORWARDED_ALLOW_IPS are believed;
+# from anyone else the headers are ignored and the real peer address is used. uvicorn's default is
+# this container itself (127.0.0.1), and docker-compose.yml sets it to the subnet of the network the
+# backend shares with nginx alone. Never set it to "*": X-Forwarded-For is what the editor's
+# "this machine only" check and the per-IP rate limits rely on.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]

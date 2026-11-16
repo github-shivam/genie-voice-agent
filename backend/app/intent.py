@@ -5,12 +5,12 @@ in the previous answer, so "is it resolved?" or "tell me more" can be resolved) 
 structured routing decision.
 """
 
-import re
 from dataclasses import dataclass
 from typing import Literal
 
 from . import conversation
 from .config import get_settings
+from .incidents import STATE_FILTERS
 from .llm import _client
 from .prompts import INTENT_SYSTEM_PROMPT, SUBMIT_INTENT_TOOL
 
@@ -18,20 +18,49 @@ MAX_NAME_CHARS = 80
 MAX_QUESTION_CHARS = 300
 
 
+KINDS = ("incident", "incident_list", "p1_list", "knowledge")
+_PRIORITY_WORDS = {"critical": "1", "high": "2", "moderate": "3", "medium": "3", "low": "4", "planning": "5"}
+
+
 @dataclass
 class Intent:
-    kind: Literal["incident", "p1_list", "knowledge"]
+    kind: Literal["incident", "incident_list", "p1_list", "knowledge"]
     incident_number: str | None = None
     incident_name: str = ""
     about_previous: bool = False
     # The question rewritten so it makes sense without the chat, used to search the KB.
     standalone_question: str = ""
+    # Filters for an "incident_list" question. Empty means any.
+    list_state: str = ""  # a key of incidents.STATE_FILTERS
+    list_priority: str = ""  # "1".."5"
+    list_group: str = ""
+
+
+def _digits(value) -> str:
+    return "".join(c for c in str(value or "") if c.isascii() and c.isdigit())
 
 
 def _clean_number(value) -> str | None:
     """INC plus seven digits from whatever the model wrote, or None if it is not a number."""
-    digits = re.sub(r"\D", "", str(value or ""))
+    digits = _digits(value)
     return "INC" + digits.zfill(7) if 5 <= len(digits) <= 7 else None
+
+
+def _clean_state(value) -> str:
+    """A STATE_FILTERS key from "On Hold", "in-progress", "active" and the like, else ""."""
+    words = str(value or "").lower().replace("-", " ").replace("_", " ").split()
+    state = "_".join(words)
+    state = {"active": "open", "cancelled": "canceled", "onhold": "on_hold"}.get(state, state)
+    return state if state in STATE_FILTERS else ""
+
+
+def _clean_priority(value) -> str:
+    """"1".."5" from "P2", "2", "priority 2" or "high", else ""."""
+    text = str(value or "").strip().lower()
+    if text in _PRIORITY_WORDS:
+        return _PRIORITY_WORDS[text]
+    digits = _digits(text)
+    return digits if digits in ("1", "2", "3", "4", "5") else ""
 
 
 def classify(question: str, previous_incident: str | None = None) -> Intent | None:
@@ -63,7 +92,7 @@ def classify(question: str, previous_incident: str | None = None) -> Intent | No
         if tool and tool["name"] == "route_question":
             data = tool["input"]
             kind = data.get("kind")
-            if kind not in ("incident", "p1_list", "knowledge"):
+            if kind not in KINDS:
                 return None
             return Intent(
                 kind=kind,
@@ -73,5 +102,8 @@ def classify(question: str, previous_incident: str | None = None) -> Intent | No
                 standalone_question=str(data.get("standalone_question") or "").strip()[
                     :MAX_QUESTION_CHARS
                 ],
+                list_state=_clean_state(data.get("state")),
+                list_priority=_clean_priority(data.get("priority")),
+                list_group=str(data.get("group") or "").strip()[:MAX_NAME_CHARS],
             )
     return None

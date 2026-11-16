@@ -2,6 +2,12 @@ import { useRef, useState } from "react";
 import { ttsStream } from "../api.js";
 
 const DUCKED_VOLUME = 0.2; // Genie's volume while the person may be talking over it
+// A clip whose playback position has not moved for this long is given up on. This covers a TTS
+// request that never answers, a stream that stops delivering bytes, and audio that never starts.
+// Without it, a stuck clip would keep voice mode on "Speaking" forever. The clock starts when the
+// clip's turn comes, so it also bounds the wait for the first audio.
+export const STALL_MS = 20000;
+const STALL_CHECK_MS = 1000;
 
 // Plays Genie's voice one clip at a time.
 //
@@ -23,6 +29,7 @@ export function useSpeechQueue() {
 
   function discard(entry) {
     entry.cancelled = true;
+    clearInterval(entry.watchdog);
     entry.audio?.pause();
     entry.abort?.();
   }
@@ -62,12 +69,38 @@ export function useSpeechQueue() {
   }
 
   function finish(entry) {
+    clearInterval(entry.watchdog);
     if (currentRef.current !== entry) return;
     currentRef.current = null;
     playNext();
   }
 
+  // Give up on a clip: report why, stop it and move on to the next one. Safe to call more than
+  // once for the same clip (an audio error often comes together with a rejected play()).
+  function fail(entry, message) {
+    if (entry.cancelled) return;
+    entry.item.onError?.(message || "Could not play Genie's voice.");
+    discard(entry);
+    finish(entry);
+  }
+
+  // Fail the clip if its playback position stops moving for STALL_MS.
+  function watch(entry) {
+    let position = null;
+    let movedAt = Date.now();
+    entry.watchdog = setInterval(() => {
+      const now = entry.audio ? entry.audio.currentTime : null;
+      if (now !== position) {
+        position = now;
+        movedAt = Date.now();
+      } else if (Date.now() - movedAt >= STALL_MS) {
+        fail(entry, "Genie's voice stopped. Please try again.");
+      }
+    }, STALL_CHECK_MS);
+  }
+
   async function run(entry) {
+    watch(entry);
     try {
       const stream = await entry.ready;
       if (entry.cancelled) return;
@@ -75,19 +108,17 @@ export function useSpeechQueue() {
       stream.cached
         ?.then((url) => entry.item.onCached?.(url, stream.spokenText))
         .catch((e) => {
-          if (e.name === "AbortError" || entry.cancelled) return;
-          entry.item.onError?.(e.message);
-          discard(entry);
-          finish(entry);
+          if (e.name === "AbortError") return;
+          fail(entry, e.message);
         });
       entry.audio.onended = () => finish(entry);
+      entry.audio.onerror = () => fail(entry, entry.audio.error?.message);
       entry.audio.volume = duckedRef.current ? DUCKED_VOLUME : 1;
       await entry.audio.play();
       entry.startedAt = Date.now();
     } catch (e) {
-      if (e.name === "AbortError" || entry.cancelled) return;
-      entry.item.onError?.(e.message);
-      finish(entry);
+      if (e.name === "AbortError") return;
+      fail(entry, e.message);
     }
   }
 

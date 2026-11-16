@@ -1,7 +1,7 @@
 """The login cookie: a signed token holding the user id, the account's session key and an expiry.
 
-Nothing is stored on the server, so a token cannot be revoked before it expires; logging out
-only clears the cookie. The signing secret comes from SESSION_SECRET or, when that is empty,
+The token must also carry the account's current session key, so logging out (which gives the
+account a new key) revokes every token issued for it before then. The signing secret comes from SESSION_SECRET or, when that is empty,
 from a file created on first use so logins survive a restart.
 """
 

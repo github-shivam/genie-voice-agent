@@ -51,10 +51,13 @@ class Settings(BaseSettings):
     incident_table: str = "genie_snow_incident"
     journal_table: str = "genie_snow_journal"
     incident_notes_limit: int = 10
-    # Local page for editing incidents and adding work notes in the DynamoDB tables. It has no
-    # login, so it is off by default, only answers requests from this machine, and only works
-    # with INCIDENT_SOURCE=dynamodb.
+    # Local page for editing incidents and adding work notes in the DynamoDB tables. Off by
+    # default, only answers requests from this machine, and only works with
+    # INCIDENT_SOURCE=dynamodb.
     incident_admin_enabled: bool = False
+    # Comma-separated usernames allowed to use that page (case does not matter). Empty = nobody.
+    # Anyone can sign up, so list only accounts that already exist: an unused name could be taken.
+    incident_admin_users: str = ""
     servicenow_instance_url: str = ""  # e.g. https://dev12345.service-now.com
     servicenow_user: str = ""
     servicenow_password: str = ""

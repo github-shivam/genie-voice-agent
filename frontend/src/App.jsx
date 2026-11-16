@@ -121,6 +121,7 @@ export default function App() {
   const mutedRef = useRef(false);
   const batchModeRef = useRef(false);
   const voiceOpenRef = useRef(false);
+  const voiceHoldRef = useRef(false); // `voiceHold` for code that resumes after an await
   const voiceStartingRef = useRef(false);
   const abortChatRef = useRef(null); // cancels the request of the question being answered
   const turnRef = useRef(0); // which question is current; a superseded one must not touch state
@@ -178,6 +179,7 @@ export default function App() {
   mutedRef.current = muted;
   playingRef.current = playingId;
   voiceOpenRef.current = voiceOpen;
+  voiceHoldRef.current = voiceHold;
   messagesRef.current = messages;
   userRef.current = user;
   // Spoken answers are always played in voice mode; elsewhere "Mute voice" applies.
@@ -451,7 +453,8 @@ export default function App() {
   async function startBatchRecording() {
     try {
       await recorder.start();
-      if (!voiceOpenRef.current) await recorder.stop(); // voice mode was closed meanwhile
+      // Voice mode was closed or the mic muted while the browser was still asking for permission.
+      if (!voiceOpenRef.current || voiceHoldRef.current) await recorder.stop();
     } catch {
       setVoiceNotice("Microphone access was denied or is unavailable.");
       setVoiceHold(true);
@@ -547,8 +550,10 @@ export default function App() {
   function toggleVoiceMic() {
     if (voiceHold) {
       setVoiceNotice("");
+      voiceHoldRef.current = false;
       setVoiceHold(false);
     } else {
+      voiceHoldRef.current = true; // at once, for a recording that is still waiting for the mic
       setVoiceHold(true);
       scribe.cancel();
       if (recorder.recording) recorder.stop();

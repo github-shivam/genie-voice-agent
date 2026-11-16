@@ -2,6 +2,8 @@
 #   copy backend\.env deploy\backend.env
 #   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.build.yml up --build
 # Then open http://localhost:8000 (stop any `uvicorn --port 8000` you run for development first).
+# Here the port is published on 127.0.0.1 only, so other machines on your network cannot reach it
+# (on EC2 the security group does that job). `!override` needs Docker Compose 2.24.4 or later.
 
 services:
   backend:
@@ -14,3 +16,8 @@ services:
     build:
       context: ..
       dockerfile: frontend/Dockerfile
+    environment:
+      # No CloudFront here, so let nginx start without ORIGIN_VERIFY_SECRET.
+      ALLOW_NO_ORIGIN_SECRET: "1"
+    ports: !override
+      - "127.0.0.1:8000:8000"

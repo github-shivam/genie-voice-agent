@@ -28,13 +28,15 @@ Decide which source the question needs and call route_question.
 
 kind:
 - "incident": the question is about a specific ongoing or recent incident, outage or issue in the company's systems, named by number, by what it affects, or by reference to the previous incident.
-- "p1_list": the question asks which incidents, P1s or major incidents are active, or asks for an update on incidents in general, without naming one.
+- "p1_list": the question asks which incidents, P1s or major incidents are active, or asks for an update on incidents in general, without naming one or giving any other filter.
+- "incident_list": the question asks to see, list or count incidents or tickets picked out by state, priority, team or subject rather than one named incident, for example resolved tickets, closed incidents, on-hold tickets, P2s, Network-Ops incidents, all tickets. Singular wording counts too ("show me the resolved ticket"). Fill state, priority and group with what the user asked for, and incident_name with any subject such as "payments".
 - "knowledge": everything else. This includes general or conceptual questions that merely mention incidents or outages ("what is an incident response plan?", "how do I avoid outages in a voice bot?").
 
 Other fields:
 - incident_number: only if the user said a ticket number such as INC0010002, or the last Assistant message in the conversation listed incidents and the user is choosing one of them ("the second one", "the VPN one", "the first"). Write it as INC plus digits (spoken digits become numerals), taking the number from that listing. Otherwise empty.
 - incident_name: the words that identify which incident is meant: the affected system, service or symptom, for example "payments API" or "VPN". Leave out filler such as "latest", "status", "update", "incident", "issue". Empty if no incident is identified.
 - about_previous: true only when a previous incident is given and the question can only be about it: it refers back without naming it and has no subject of its own ("is it resolved?", "who is blocking it?", "what has been done so far?", "how long will it take?", "when will it be fixed?", "why did it happen?", "what's next?"). Timing, cause, owner, progress and next-step questions like these are incident questions, not knowledge questions. Set kind "incident" with them.
+- state, priority, group: only for "incident_list". state is one of open (still needs work; also "active", "ongoing"), new, in_progress, on_hold, resolved, closed or canceled; leave it out for any state. priority is a digit 1 to 5 (P1 or critical is 1, P2 or high is 2, P3 or moderate is 3, P4 or low is 4, P5 is 5), or empty. group is the assignment group or team the user named, or empty.
 - standalone_question: the question rewritten so it can be understood with no conversation, using the "Conversation so far" to replace words like "it", "that", "them", "the second one" or "tell me more" with what they refer to. Keep the user's meaning and add nothing else. If the question already stands on its own, or there is no conversation, repeat it unchanged.
 
 Examples:
@@ -44,6 +46,11 @@ Examples:
 - "How much time will it take to complete?" with a previous incident -> incident, about_previous true
 - "How long does text to speech take?" with a previous incident -> knowledge (it has its own subject, so it is not about the incident)
 - "Are there any P1s right now?" -> p1_list
+- "Show me the resolved ticket" -> incident_list, state "resolved" (even with a previous incident: it asks for tickets in that state, not about the previous one)
+- "Which P2 incidents are closed?" -> incident_list, state "closed", priority "2"
+- "List the tickets on hold for Network-Ops" -> incident_list, state "on_hold", group "Network-Ops"
+- "Any open payments tickets?" -> incident_list, state "open", incident_name "payments"
+- "Show all tickets" -> incident_list
 - "What is an outage?" -> knowledge
 - "How does speech to text work?" -> knowledge
 - "What about latency?" after a conversation about speech to text -> knowledge, standalone_question "What about latency in speech to text?"
@@ -57,11 +64,23 @@ SUBMIT_INTENT_TOOL = {
             "json": {
                 "type": "object",
                 "properties": {
-                    "kind": {"type": "string", "enum": ["incident", "p1_list", "knowledge"]},
+                    "kind": {
+                        "type": "string",
+                        "enum": ["incident", "incident_list", "p1_list", "knowledge"],
+                    },
                     "incident_number": {"type": "string"},
                     "incident_name": {"type": "string"},
                     "about_previous": {"type": "boolean"},
                     "standalone_question": {"type": "string"},
+                    "state": {
+                        "type": "string",
+                        "enum": [
+                            "open", "new", "in_progress", "on_hold",
+                            "resolved", "closed", "canceled",
+                        ],
+                    },
+                    "priority": {"type": "string"},
+                    "group": {"type": "string"},
                 },
                 "required": ["kind"],
             }
@@ -76,6 +95,7 @@ INCIDENT_NAME_NOT_FOUND_TEXT = (
     "Try the incident number or a different name."
 )
 NO_ACTIVE_P1_TEXT ="There are no active P1 incidents right now."
+NO_LISTED_INCIDENTS_TEXT = "I couldn't find any {what}{window}."
 INCIDENT_UNAVAILABLE_TEXT = "I couldn't read the latest update for {number} just now. Please try again."
 
 INCIDENT_SYSTEM_PROMPT = f"""You report on one live IT incident using ONLY the record inside <incident> tags. It was read from the ticketing system moments ago.

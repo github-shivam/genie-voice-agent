@@ -229,39 +229,41 @@ def test_unknown_incident_number(incident_env):
     assert "INC0099999" in res.answer
 
 
-def test_follow_up_uses_context_incident(incident_env):
-    res = pipeline.run_chat("Is it resolved or still in progress?", "INC0010003")
-    assert res.incident.number == "INC0010003"
-
-
-def test_follow_up_without_context_falls_through_to_kb(monkeypatch):
+@pytest.mark.parametrize(
+    "question, context",
+    [
+        ("Is it resolved or still in progress?", "INC0010003"),
+        ("What's the status of the order sync problem?", None),
+        ("what P1 incidents are active?", None),
+        ("Show me the resolved ticket.", None),
+    ],
+)
+def test_without_a_routing_decision_only_numbers_reach_incidents(monkeypatch, question, context):
+    # The routing model is off, failed or gave no usable answer (the autouse fixture).
     monkeypatch.setattr(pipeline.kb, "retrieve", lambda q: [])
-    res = pipeline.run_chat("Is it resolved or still in progress?")
+    res = pipeline.run_chat(question, context)
     assert res.kind == "kb" and res.answer == NOT_FOUND_TEXT
 
 
-def test_unrelated_question_with_context_still_goes_to_kb(monkeypatch):
-    monkeypatch.setattr(pipeline.kb, "retrieve", lambda q: [])
-    res = pipeline.run_chat("How does speech recognition work?", "INC0010003")
-    assert res.kind == "kb"
-
-
-def test_no_active_p1s(incident_env):
+def test_no_active_p1s(incident_env, monkeypatch):
     incident_env["use"](FakeSource(p1s=[]))
+    _intent(monkeypatch, kind="p1_list")
     assert pipeline.run_chat("Are there any P1 incidents right now?").answer == (
         "There are no active P1 incidents right now."
     )
 
 
-def test_single_active_p1_is_reported_directly(incident_env):
+def test_single_active_p1_is_reported_directly(incident_env, monkeypatch):
     incident_env["use"](FakeSource(p1s=[INCIDENT]))
+    _intent(monkeypatch, kind="p1_list")
     res = pipeline.run_chat("Any P1 incident going on?")
     assert res.incident.number == "INC0010003"
 
 
-def test_several_active_p1s_asks_which(incident_env):
+def test_several_active_p1s_asks_which(incident_env, monkeypatch):
     other = {**INCIDENT, "number": "INC0010002", "short_description": "Payments errors"}
     incident_env["use"](FakeSource(p1s=[INCIDENT, other]))
+    _intent(monkeypatch, kind="p1_list")
     res = pipeline.run_chat("what P1 incidents are active?")
     assert res.kind == "incident" and res.incident is None
     assert "INC0010003" in res.answer and "INC0010002" in res.answer
@@ -273,8 +275,9 @@ def test_several_active_p1s_asks_which(incident_env):
     assert res.choices[1].title == "Payments errors"
 
 
-def test_answers_that_offer_no_choice_have_none(incident_env):
+def test_answers_that_offer_no_choice_have_none(incident_env, monkeypatch):
     incident_env["use"](FakeSource(p1s=[INCIDENT]))
+    _intent(monkeypatch, kind="p1_list")
     assert pipeline.run_chat("Any P1 incident going on?").choices == []
 
 
@@ -293,54 +296,15 @@ def test_long_incident_spoken_answer_is_capped(incident_env, monkeypatch):
     assert pipeline.run_chat("latest on INC0010003").spoken == "Short and complete."
 
 
-def test_incident_asked_by_name(incident_env):
-    res = pipeline.run_chat("What's the status of the order sync problem?")
-    assert res.incident.number == "INC0010003"
-    assert "Order sync failing" in incident_env["text"]
-
-
-def test_strong_name_match_needs_no_incident_word(incident_env):
-    res = pipeline.run_chat("What's happening with order sync?")
-    assert res.incident.number == "INC0010003"
-
-
-def test_weak_name_match_without_incident_word_goes_to_kb(monkeypatch):
-    monkeypatch.setattr(pipeline.kb, "retrieve", lambda q: [])
-    res = pipeline.run_chat("What's the latest in sync technology?")
-    assert res.kind == "kb" and res.answer == NOT_FOUND_TEXT
-
-
-def test_name_that_matches_nothing_goes_to_kb(monkeypatch):
-    monkeypatch.setattr(pipeline.kb, "retrieve", lambda q: [])
-    res = pipeline.run_chat("Is there an issue with speech recognition?")
-    assert res.kind == "kb"
-
-
-def test_name_matching_several_incidents_asks_which(incident_env):
+def test_name_matching_several_incidents_asks_which(incident_env, monkeypatch):
     other = {**INCIDENT, "number": "INC0010009", "short_description": "Order export delayed"}
     incident_env["use"](FakeSource(incidents={"a": INCIDENT, "b": other}))
+    _intent(monkeypatch, kind="incident", incident_name="order")
     res = pipeline.run_chat("What's the status of the order problem?")
     assert res.kind == "incident" and res.incident is None
     assert "INC0010003" in res.answer and "INC0010009" in res.answer
     assert "Order sync failing; Order export delayed" in res.spoken
     assert "INC00" not in res.spoken
-
-
-def test_follow_up_beats_name_lookup_when_nothing_is_named(incident_env):
-    res = pipeline.run_chat("Is it resolved?", "INC0010003")
-    assert res.incident.number == "INC0010003"
-
-
-def test_failed_name_lookup_does_not_break_kb_questions(incident_env, monkeypatch):
-    incident_env["use"](FakeSource(recent=IncidentSourceError("down", 503)))
-    monkeypatch.setattr(pipeline.kb, "retrieve", lambda q: [])
-    assert pipeline.run_chat("What's the latest in sync technology?").kind == "kb"
-
-
-def test_failed_name_lookup_is_reported_when_question_names_an_incident(incident_env):
-    incident_env["use"](FakeSource(recent=IncidentSourceError("down", 503)))
-    with pytest.raises(IncidentSourceError):
-        pipeline.run_chat("What's the status of the order sync incident?")
 
 
 # --- routing by the intent model ----------------------------------------------------
@@ -404,17 +368,21 @@ def test_number_in_question_skips_the_intent_model(incident_env, monkeypatch):
     assert pipeline.run_chat("latest on INC0010003").incident.number == "INC0010003"
 
 
-def test_intent_model_failure_falls_back_to_keyword_routing(incident_env, monkeypatch):
+def test_intent_model_failure_answers_from_the_kb(monkeypatch):
     def boom(question, previous):
         raise ClientError({"Error": {"Code": "AccessDeniedException", "Message": "no"}}, "Converse")
 
     monkeypatch.setattr(pipeline, "classify_intent", boom)
-    assert pipeline.run_chat("status of the order sync problem?").incident.number == "INC0010003"
+    monkeypatch.setattr(pipeline.kb, "retrieve", lambda q: [])
+    assert pipeline.run_chat("status of the order sync problem?").kind == "kb"
 
 
-def test_unusable_intent_answer_falls_back_to_keyword_routing(incident_env, monkeypatch):
-    monkeypatch.setattr(pipeline, "classify_intent", lambda q, c=None: None)
-    assert pipeline.run_chat("status of the order sync problem?").incident.number == "INC0010003"
+def test_intent_model_failure_still_answers_incident_numbers(incident_env, monkeypatch):
+    def boom(question, previous):
+        raise ClientError({"Error": {"Code": "AccessDeniedException", "Message": "no"}}, "Converse")
+
+    monkeypatch.setattr(pipeline, "classify_intent", boom)
+    assert pipeline.run_chat("status of INC0010003?").incident.number == "INC0010003"
 
 
 def test_incident_source_error_from_intent_route_is_raised(incident_env, monkeypatch):
@@ -422,6 +390,102 @@ def test_incident_source_error_from_intent_route_is_raised(incident_env, monkeyp
     _intent(monkeypatch, kind="incident", incident_name="order sync")
     with pytest.raises(IncidentSourceError):
         pipeline.run_chat("order sync status")
+
+
+# --- listing incidents by state, priority, group or subject -------------------------
+
+RESOLVED = {
+    "number": "INC0010001",
+    "sys_id": "5f0c",
+    "short_description": "Customer portal login slow for EU users",
+    "state": "6",
+    "priority": "2",
+    "assignment_group": {"value": "p", "display_value": "Platform-Engineering"},
+    "sys_updated_on": "2026-10-25 10:00:00",
+}
+CLOSED = {
+    **RESOLVED,
+    "number": "INC0010007",
+    "short_description": "Payments report export timed out",
+    "state": "7",
+    "priority": "3",
+    "assignment_group": {"value": "n", "display_value": "Network-Ops"},
+}
+
+
+def _by_number(*incidents):
+    return {i["number"]: i for i in incidents}
+
+
+def test_intent_list_resolved_with_one_match_reports_it(incident_env, monkeypatch):
+    incident_env["use"](FakeSource(incidents=_by_number(INCIDENT, RESOLVED)))
+    _intent(monkeypatch, kind="incident_list", list_state="resolved")
+    res = pipeline.run_chat("Show me the resolved ticket.")
+    assert res.incident.number == "INC0010001" and res.incident.state == "Resolved"
+
+
+def test_intent_list_beats_previous_incident(incident_env, monkeypatch):
+    incident_env["use"](FakeSource(incidents=_by_number(INCIDENT, RESOLVED)))
+    _intent(monkeypatch, kind="incident_list", list_state="resolved", about_previous=True)
+    res = pipeline.run_chat("Show me the resolved ticket.", "INC0010003")
+    assert res.incident.number == "INC0010001"
+
+
+def test_intent_list_several_matches_asks_which(incident_env, monkeypatch):
+    incident_env["use"](FakeSource(incidents=_by_number(INCIDENT, RESOLVED, CLOSED)))
+    _intent(monkeypatch, kind="incident_list", list_state="resolved")
+    res = pipeline.run_chat("show resolved tickets")
+    assert res.kind == "incident" and res.incident is None
+    assert "I found 2 resolved incidents in the last 7 days" in res.answer
+    assert "INC0010001" in res.answer and "INC0010007" in res.answer
+    assert "INC0010003" not in res.answer  # on hold, not resolved
+    assert "(Platform-Engineering, Resolved, P2)" in res.answer
+    assert "(Network-Ops, Closed, P3)" in res.answer
+    assert [c.number for c in res.choices] == ["INC0010001", "INC0010007"]
+    assert "INC00" not in res.spoken and "Customer portal login" in res.spoken
+
+
+@pytest.mark.parametrize(
+    "fields, expected",
+    [
+        ({"list_state": "closed"}, "INC0010007"),
+        ({"list_priority": "2"}, "INC0010001"),
+        ({"list_group": "network ops"}, "INC0010007"),
+        ({"list_state": "open"}, "INC0010003"),
+        ({"list_state": "resolved", "incident_name": "payments report"}, "INC0010007"),
+    ],
+)
+def test_intent_list_filters(incident_env, monkeypatch, fields, expected):
+    incident_env["use"](FakeSource(incidents=_by_number(INCIDENT, RESOLVED, CLOSED)))
+    _intent(monkeypatch, kind="incident_list", **fields)
+    assert pipeline.run_chat("q").incident.number == expected
+
+
+def test_intent_list_with_no_filter_lists_everything(incident_env, monkeypatch):
+    incident_env["use"](FakeSource(incidents=_by_number(INCIDENT, RESOLVED, CLOSED)))
+    _intent(monkeypatch, kind="incident_list")
+    res = pipeline.run_chat("show all tickets")
+    assert len(res.choices) == 3
+    assert "(open, or changed in the last 7 days)" in res.answer
+    assert "(" not in res.spoken.split(":")[0]
+
+
+def test_intent_list_with_no_match_says_what_was_looked_for(incident_env, monkeypatch):
+    incident_env["use"](FakeSource(incidents=_by_number(INCIDENT, RESOLVED)))
+    _intent(monkeypatch, kind="incident_list", list_state="canceled", list_priority="4")
+    res = pipeline.run_chat("any canceled P4s?")
+    assert res.kind == "incident" and res.incident is None and res.choices == []
+    assert "canceled P4 incidents in the last 7 days" in res.answer
+
+
+def test_intent_list_caps_what_is_shown(incident_env, monkeypatch):
+    many = [{**RESOLVED, "number": f"INC00200{i:02d}"} for i in range(15)]
+    incident_env["use"](FakeSource(incidents=_by_number(*many)))
+    _intent(monkeypatch, kind="incident_list", list_state="resolved")
+    res = pipeline.run_chat("list resolved tickets")
+    assert len(res.choices) == pipeline.MAX_FILTERED_LISTED
+    assert "I found 15 resolved incidents" in res.answer
+    assert "Showing the 10 most recently opened." in res.answer
 
 
 def test_llm_incident_answer_parses_tool_use(monkeypatch):
@@ -454,24 +518,7 @@ def test_llm_incident_answer_without_tool_call_is_none(monkeypatch):
     assert llm.incident_answer("q", "record") is None
 
 
-@pytest.mark.parametrize(
-    "question",
-    [
-        "How much time it will take to complete?",
-        "How long will it take?",
-        "When will it be fixed?",
-        "how soon can we expect it",
-    ],
-)
-def test_timing_follow_up_uses_context_incident_by_keywords(incident_env, monkeypatch, question):
-    monkeypatch.setattr(pipeline, "classify_intent", lambda q, c=None: None)
-    assert pipeline.run_chat(question, "INC0010003").incident.number == "INC0010003"
 
-
-def test_general_timing_question_is_not_taken_for_the_incident(monkeypatch):
-    monkeypatch.setattr(pipeline, "classify_intent", lambda q, c=None: None)
-    monkeypatch.setattr(pipeline.kb, "retrieve", lambda q: [])
-    assert pipeline.run_chat("How long does text to speech take?", "INC0010003").kind == "kb"
 
 
 def test_about_previous_wins_even_when_the_model_says_knowledge(incident_env, monkeypatch):

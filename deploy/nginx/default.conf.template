@@ -10,26 +10,37 @@
 # nginx would refuse to start. This must come before the first map.
 map_hash_bucket_size 128;
 
-# The visitor's IP. CloudFront sends it as CloudFront-Viewer-Address ("ip:port", IPv4 or IPv6) and a
-# viewer cannot forge that header. Without CloudFront (a local run) it is the direct peer. Only
-# this single value is passed on as X-Forwarded-For: uvicorn trusts the header, so a chain that a
-# visitor could start would let them pick their own IP and dodge the per-IP rate limits.
-map $http_cloudfront_viewer_address $viewer_ip {
-    "~^(?<addr>.+):\d+$" $addr;
-    default              $remote_addr;
-}
-
-map $http_cloudfront_forwarded_proto $forwarded_proto {
-    ""      $scheme;
-    default $http_cloudfront_forwarded_proto;
-}
-
 # CloudFront adds X-Origin-Verify with this secret to every request it sends here, so requests from
-# anything else (another CloudFront distribution, say) are refused. With an empty secret (local
-# runs) only requests without the header pass, which is every normal request.
+# anything else (another CloudFront distribution, say) are refused. With an empty secret only
+# requests without the header pass, which is every normal request, so the container refuses to
+# start without one unless ALLOW_NO_ORIGIN_SECRET=1 (local runs; require-origin-secret.sh).
 map $http_x_origin_verify $origin_ok {
     default                    0;
     "${ORIGIN_VERIFY_SECRET}"  1;
+}
+
+# 1 only when a secret is set and this request carried it, that is, when it really came through our
+# CloudFront distribution. With an empty secret $origin_ok is 1 for every ordinary request, so it
+# cannot tell on its own.
+map "$origin_ok:${ORIGIN_VERIFY_SECRET}" $from_cloudfront {
+    "~^1:."  1;
+    default  0;
+}
+
+# The visitor's IP. CloudFront sends it as CloudFront-Viewer-Address ("ip:port", IPv4 or IPv6),
+# replacing any copy the viewer sent. Anyone else can send that header too, so it is used only when
+# $from_cloudfront is 1; otherwise the visitor is the direct peer. Only this single value is passed
+# on as X-Forwarded-For: the backend believes the header from nginx (and the editor's "this machine
+# only" check and the per-IP rate limits rely on it), so a chain or a value that a visitor could
+# start would let them pick their own IP.
+map "$from_cloudfront|$http_cloudfront_viewer_address" $viewer_ip {
+    "~^1\|(?<addr>.+):\d+$" $addr;
+    default                 $remote_addr;
+}
+
+map "$from_cloudfront|$http_cloudfront_forwarded_proto" $forwarded_proto {
+    "~^1\|(?<proto>https?)$" $proto;
+    default                  $scheme;
 }
 
 # /health stays open so the deploy job can check the app from the instance itself.
@@ -102,6 +113,9 @@ server {
         proxy_pass $backend;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
+        # Set here too, or nginx would pass on whatever X-Forwarded-For the visitor sent.
+        proxy_set_header X-Forwarded-For $viewer_ip;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
         access_log off;
     }
 }

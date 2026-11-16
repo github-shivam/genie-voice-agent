@@ -102,6 +102,28 @@ def test_logout_clears_the_cookie(client):
     assert client.get("/api/auth/me").json() is None
 
 
+def test_a_copied_cookie_stops_working_after_logout(client):
+    _signup(client)
+    copy = TestClient(main.app)
+    copy.cookies.set(sessions.COOKIE_NAME, client.cookies[sessions.COOKIE_NAME])
+    assert copy.get("/api/auth/me").json()["username"] == "shivam.p"
+
+    assert client.post("/api/auth/logout").status_code == 200
+    assert copy.get("/api/auth/me").json() is None
+
+
+def test_logging_in_again_after_logout_works(client):
+    _signup(client)
+    client.post("/api/auth/logout")
+    res = client.post("/api/auth/login", json={"username": "shivam.p", "password": GOOD["password"]})
+    assert res.status_code == 200
+    assert client.get("/api/auth/me").json()["username"] == "shivam.p"
+
+
+def test_logout_as_a_guest_is_fine(client):
+    assert client.post("/api/auth/logout").status_code == 200
+
+
 def test_a_forged_or_expired_cookie_is_a_guest(client):
     user = users.create_user("shivam", "Shivam", "a-long-password")
     for bad in ["garbage", sessions.make_token(user.id, user.session_key, now=1)]:  # the second expired long ago

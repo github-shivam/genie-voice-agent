@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -20,6 +21,8 @@ from .prompts import (
     SYSTEM_PROMPT,
 )
 from .voice_limit import word_count
+
+log = logging.getLogger("voice_ai_genie")
 
 # Receives ("spoken", full spoken text) once, then ("answer", next piece of text) as the
 # reading answer is written. ("progress", code) says which step the pipeline has reached.
@@ -146,11 +149,14 @@ def _stream_tool_input(
     spoken_sent = False
     answer_sent = 0
     splitter = SentenceSplitter(limit) if sentences else None
+    stop_reason = None
     try:
         for event in stream:
             # Stop reading (and, via `finally`, close the stream so Bedrock stops generating) as
             # soon as nobody is waiting for this answer.
             turn.checkpoint()
+            if "messageStop" in event:
+                stop_reason = event["messageStop"].get("stopReason")
             piece = event.get("contentBlockDelta", {}).get("delta", {}).get("toolUse")
             if not piece:
                 continue
@@ -185,7 +191,17 @@ def _stream_tool_input(
     try:
         data = json.loads(raw)
     except ValueError:
-        return None
+        if stop_reason != "max_tokens":
+            return None
+        # The model ran out of tokens mid-answer, so the JSON is cut off. Most of the answer has
+        # already been shown and spoken: keep the fields that arrived, plus the text so far of
+        # the field being written, rather than reporting the whole turn as not found.
+        data, partial = scan_object(raw)
+        if partial:
+            data[partial[0]] = partial[1]
+        if gate and data.get(gate) is not True:
+            return None
+        log.warning("Model hit the token limit; using the %d characters received", len(raw))
     if not isinstance(data, dict):
         return None
     if splitter and splitter.parts:

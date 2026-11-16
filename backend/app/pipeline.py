@@ -6,8 +6,17 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from . import conversation, kb, llm, personalize, turn
 from .config import get_settings
-from .incident_sources import IncidentSourceError, get_source
-from .incidents import build_context, find_by_name, label, raw_value, render
+from .incident_sources import RECENT_DAYS, get_source
+from .incidents import (
+    STATE_FILTER_WORDS,
+    STATE_LABELS,
+    build_context,
+    filter_incidents,
+    find_by_name,
+    label,
+    raw_value,
+    render,
+)
 from .intent import Intent
 from .intent import classify as classify_intent
 from .prompts import (
@@ -16,6 +25,7 @@ from .prompts import (
     INCIDENT_NOT_FOUND_TEXT,
     INCIDENT_UNAVAILABLE_TEXT,
     NO_ACTIVE_P1_TEXT,
+    NO_LISTED_INCIDENTS_TEXT,
     NOT_FOUND_SPOKEN,
     NOT_FOUND_TEXT,
 )
@@ -35,22 +45,9 @@ _SPOKEN_INC_RE = re.compile(r"\bi[\s.]*n[\s.]*c\b")
 _INCIDENT_NUMBER_RE = re.compile(
     r"(?:incident|inc)(?![a-z])[\s#:\-]*(?:number|no\.?)?[\s#:\-]*((?:\d[\s\-]*){5,7})(?!\d)"
 )
-# Questions that only make sense about the incident being discussed.
-_FOLLOW_UP_RE = re.compile(
-    r"\b(?:resolved|fixed|status|in progress|actions?|what (?:has|have) been done|teams?|"
-    r"blocking|blocked|blocker|waiting|eta|assigned|root cause|workaround|escalat\w*|involved|"
-    r"how much time|how long (?:will|would|is|until|before|it)|how soon|when (?:will|would|is) (?:it|this|that)|"
-    r"time (?:left|to (?:resolve|fix|complete|finish)))\b"
-)
-_INCIDENT_TOPIC_RE = re.compile(r"\b(?:incidents?|p\s?1s?|outages?)\b")
-# Questions worth looking up an incident by name for. Without one of the first group the
-# name has to match more strongly (see incidents.find_by_name).
-_INCIDENT_WORD_RE = re.compile(r"\b(?:incidents?|issues?|outages?|problems?|tickets?|p\s?1s?)\b")
-_NAME_CUE_RE = re.compile(
-    _INCIDENT_WORD_RE.pattern
-    + r"|\b(?:status|latest|update|resolved|fixed|happening|going on|progress)\b"
-)
 MAX_LISTED = 4
+# How many incidents a filtered list ("resolved tickets", "P2s") shows on screen.
+MAX_FILTERED_LISTED = 10
 
 
 def _normalize(text: str) -> str:
@@ -163,6 +160,70 @@ def run_active_p1_chat(question: str) -> ChatResponse:
     )
 
 
+def _describe_filter(state: str, priority: str, group: str, subject: str, plural: bool) -> str:
+    """'resolved P2 incidents for Network-Ops matching "payments"' and the like."""
+    words = [STATE_FILTER_WORDS.get(state, ""), f"P{priority}" if priority else ""]
+    text = " ".join(w for w in words + ["incidents" if plural else "incident"] if w)
+    if group:
+        text += f" for {group}"
+    if subject:
+        text += f' matching "{subject}"'
+    return text
+
+
+def _filter_window(state: str) -> str:
+    """Resolved and closed incidents are only kept in view for RECENT_DAYS; say so."""
+    if state in ("open", "new", "in_progress", "on_hold"):
+        return ""
+    if state:
+        return f" in the last {RECENT_DAYS} days"
+    return f" (open, or changed in the last {RECENT_DAYS} days)"
+
+
+def run_incident_list_chat(
+    question: str,
+    state: str = "",
+    priority: str = "",
+    group: str = "",
+    subject: str = "",
+) -> ChatResponse:
+    """List the incidents the person asked for by state, priority, group and subject.
+
+    One match is reported on directly, several are listed with a "which one?" question.
+    """
+    rows = filter_incidents(get_source().get_recent_incidents(), state, priority, group)
+    if subject and rows:
+        rows = find_by_name(subject, rows, incident_word=True)
+    window = _filter_window(state)
+    if not rows:
+        what = _describe_filter(state, priority, group, subject, plural=True)
+        (text,) = personalize.apologize(NO_LISTED_INCIDENTS_TEXT.format(what=what, window=window))
+        return _incident_message(text)
+    if len(rows) == 1:
+        return run_incident_chat(question, raw_value(rows[0].get("number")))
+
+    shown = rows[:MAX_FILTERED_LISTED]
+    lines = []
+    for r in shown:
+        details = [label(r.get("assignment_group"))]
+        details.append(STATE_LABELS.get(raw_value(r.get("state"))) or label(r.get("state")))
+        if p := raw_value(r.get("priority")):
+            details.append(f"P{p}")
+        lines.append(
+            f"- **{raw_value(r.get('number'))}**: {raw_value(r.get('short_description'))} "
+            f"({', '.join(d for d in details if d)})"
+        )
+    what = _describe_filter(state, priority, group, subject, plural=True)
+    intro = f"I found {len(rows)} {what}{window}"
+    text = intro + ". Which one do you want an update on?\n\n" + "\n".join(lines)
+    if len(rows) > len(shown):
+        text += f"\n\nShowing the {len(shown)} most recently opened."
+    # The bracketed window note reads badly aloud; the spoken intro leaves it out.
+    spoken_intro = intro if not window.startswith(" (") else f"I found {len(rows)} {what}"
+    spoken = _spoken_choices(spoken_intro, rows, "Which one do you want an update on?")
+    return _incident_message(text, personalize.addressed(spoken, "clarify"), _choices(shown))
+
+
 def _short_title(title: str, words: int = 8) -> str:
     parts = title.split()
     return " ".join(parts[:words]) + ("…" if len(parts) > words else "")
@@ -216,6 +277,13 @@ def _route_by_intent(
     """Act on the model's routing decision. None means the question is for the knowledge base."""
     if intent.incident_number:
         return run_incident_chat(question, intent.incident_number)
+    # A list question ("show me the resolved tickets") is not about the previous incident,
+    # even if the model also flags it as a follow-up.
+    if intent.kind == "incident_list":
+        return run_incident_list_chat(
+            question, intent.list_state, intent.list_priority, intent.list_group,
+            intent.incident_name,
+        )
     # The model can set this and still call the question "knowledge"; trust the reference.
     if intent.about_previous and incident_context:
         return run_incident_chat(question, incident_context)
@@ -231,29 +299,6 @@ def _route_by_intent(
         return _incident_message(text)
     # An incident question that identifies no incident: report the active P1s.
     return run_active_p1_chat(question)
-
-
-def _route_by_rules(question: str, incident_context: str | None) -> ChatResponse | None:
-    """Keyword routing, used when the intent model is off or unavailable."""
-    normalized = _normalize(question)
-    if _NAME_CUE_RE.search(normalized):
-        incident_word = bool(_INCIDENT_WORD_RE.search(normalized))
-        try:
-            named = run_named_incident_chat(question, question, incident_word)
-        except (IncidentSourceError, BotoCoreError, ClientError) as e:
-            # A guess that this is about an incident must not break ordinary questions. If
-            # the question clearly is about an incident, say that the lookup failed instead.
-            if incident_word:
-                raise
-            log.warning("Incident lookup by name failed: %s", e)
-            named = None
-        if named:
-            return named
-    if incident_context and _FOLLOW_UP_RE.search(normalized):
-        return run_incident_chat(question, incident_context)
-    if _INCIDENT_TOPIC_RE.search(normalized):
-        return run_active_p1_chat(question)
-    return None
 
 
 _speculation_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="speculate")
@@ -285,8 +330,8 @@ def run_chat(question: str, incident_context: str | None = None) -> ChatResponse
 
     An incident number is recognised directly. Otherwise a small model decides whether the
     question is about an incident (by name, or as a follow-up on the previous one,
-    `incident_context`), asks about active P1s, or is for the knowledge base. If that model
-    is off or fails, keyword rules make the decision instead.
+    `incident_context`), asks for a list of incidents, or is for the knowledge base. If that
+    model is off or fails, the knowledge base answers.
     """
     number = extract_incident_number(question)
     if number:
@@ -296,13 +341,11 @@ def run_chat(question: str, incident_context: str | None = None) -> ChatResponse
     try:
         intent = classify_intent(question, incident_context)
     except (BotoCoreError, ClientError) as e:
-        log.warning("Intent model failed, using keyword routing: %s", e)
+        log.warning("Intent model failed, answering from the knowledge base: %s", e)
         intent = None
     turn.checkpoint()
-    if intent is not None:
-        routed = _route_by_intent(question, intent, incident_context)
-    else:
-        routed = _route_by_rules(question, incident_context)
+    # Without a routing decision (model off, failed or unusable) the KB answers.
+    routed = _route_by_intent(question, intent, incident_context) if intent is not None else None
     if routed is not None:
         if speculative is not None:
             speculative.cancel()  # an incident answer: the passages are not needed

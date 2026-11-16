@@ -222,7 +222,7 @@ def test_the_which_one_question_is_spoken_with_the_name_but_shown_without(named,
     monkeypatch.setattr(
         pipeline, "get_source", lambda: _Source([_inc("INC0010002", "Payments API"), _inc("INC0010003", "Order sync")])
     )
-    monkeypatch.setattr(pipeline, "classify_intent", lambda q, c=None: None)
+    monkeypatch.setattr(pipeline, "classify_intent", lambda q, c=None: intent.Intent("p1_list"))
     with named():
         res = pipeline.run_chat("what P1 incidents are active?")
     assert res.spoken.endswith("update on, Shivam?")

@@ -181,6 +181,15 @@ def authenticate(username: str, password: str) -> User | None:
     return _user(row) if verify_password(password, row["password_hash"]) else None
 
 
+def rotate_session_key(user_id: int) -> None:
+    """Give the account a new session key, so every cookie issued for it so far stops working."""
+    with closing(_connect()) as conn:
+        with conn:
+            conn.execute(
+                "UPDATE users SET session_key = ? WHERE id = ?", (secrets.token_hex(16), user_id)
+            )
+
+
 def get_user(user_id: int) -> User | None:
     with closing(_connect()) as conn:
         row = conn.execute(

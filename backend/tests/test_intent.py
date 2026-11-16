@@ -54,6 +54,34 @@ def test_parses_incident_by_name(client):
     )
 
 
+def test_parses_list_filters(client):
+    client(tool_input={"kind": "incident_list", "state": "resolved", "priority": "P2", "group": " Network-Ops "})
+    got = intent.classify("show resolved P2 tickets for Network-Ops")
+    assert (got.kind, got.list_state, got.list_priority, got.list_group) == (
+        "incident_list", "resolved", "2", "Network-Ops"
+    )
+
+
+@pytest.mark.parametrize(
+    "state, expected",
+    [("On Hold", "on_hold"), ("in-progress", "in_progress"), ("active", "open"),
+     ("cancelled", "canceled"), ("sleeping", ""), (None, "")],
+)
+def test_normalises_list_state(client, state, expected):
+    client(tool_input={"kind": "incident_list", "state": state})
+    assert intent.classify("q").list_state == expected
+
+
+@pytest.mark.parametrize(
+    "priority, expected",
+    [("1", "1"), ("p3", "3"), ("priority 4", "4"), ("High", "2"), ("critical", "1"),
+     ("9", ""), ("", ""), (None, "")],
+)
+def test_normalises_list_priority(client, priority, expected):
+    client(tool_input={"kind": "incident_list", "priority": priority})
+    assert intent.classify("q").list_priority == expected
+
+
 def test_normalises_the_incident_number(client):
     client(tool_input={"kind": "incident", "incident_number": "INC 10002"})
     assert intent.classify("q").incident_number == "INC0010002"

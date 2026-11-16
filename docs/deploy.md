@@ -21,10 +21,10 @@ flowchart LR
   User -.->|live speech, WebSocket| EL
 ```
 
-- **web** (`frontend/Dockerfile`): nginx serves the built React app and proxies `/api` and `/health` to the backend, on port 8000. It refuses any request that lacks CloudFront's secret header, takes the visitor's IP from `CloudFront-Viewer-Address` (so the per-IP rate limits see each visitor), and streams `/api` responses without buffering them. Config: `deploy/nginx/default.conf.template`.
-- **backend** (`backend/Dockerfile`): the FastAPI app. It has no published port, so only nginx reaches it. Accounts and the session secret live in the `genie-data` volume, which deploys never touch.
+- **web** (`frontend/Dockerfile`): nginx serves the built React app and proxies `/api` and `/health` to the backend, on port 8000. It refuses any request that lacks CloudFront's secret header (and refuses to start while `ORIGIN_VERIFY_SECRET` is empty), takes the visitor's IP from `CloudFront-Viewer-Address` (so the per-IP rate limits see each visitor) but only on a request that carried the secret, and streams `/api` responses without buffering them. Config: `deploy/nginx/default.conf.template`.
+- **backend** (`backend/Dockerfile`): the FastAPI app. It has no published port, so only nginx reaches it, and it believes `X-Forwarded-For` only from the `proxy` network it shares with nginx (`FORWARDED_ALLOW_IPS`, subnet `GENIE_SUBNET`, default `172.30.250.0/24`). Accounts and the session secret live in the `genie-data` volume, which deploys never touch.
 - **Settings and API keys** (what `backend/.env` holds locally) are stored in **AWS Secrets Manager**, never in git or in the images. Before each restart, the deploy reads the secret through the instance's IAM role and writes it to `/opt/genie/backend.env` (`deploy/fetch-backend-env.sh`), which Compose passes to the backend as environment variables. GitHub never sees the values and holds no AWS credentials.
-- **The workflow** (`.github/workflows/deploy.yml`): `test` runs on every push and pull request. `build` and `deploy` run only on `main` and only after the tests pass. The images are tagged with the commit SHA, which makes rollback a matter of deploying an older SHA.
+- **The workflow** (`.github/workflows/deploy.yml`): `test` runs on every push and pull request: both test suites, and `nginx -t` on the nginx config filled in with a 64-character secret, as on EC2. `build` and `deploy` run only on `main` and only after the tests pass. The images are tagged with the commit SHA, which makes rollback a matter of deploying an older SHA. Runs on `main` (pushes and rollbacks) go one at a time, in the order they started, so an older commit can never build or deploy after a newer one. If several pushes land while a run is going, only the newest one waits; GitHub cancels the ones in between.
 
 Traffic is HTTPS from the browser to CloudFront, and plain HTTP from CloudFront to the instance. Only CloudFront can reach port 8000 (security group), and nginx also checks the `X-Origin-Verify` secret. The login cookie is marked `Secure` (`SESSION_COOKIE_SECURE=true`), and browsers only see HTTPS. Even so, requests between CloudFront and EC2 are not encrypted.
 
@@ -33,9 +33,9 @@ Everything is in `/opt/genie`:
 
 | File | What it is | Written by |
 |---|---|---|
-| `docker-compose.yml` | Copy of `deploy/docker-compose.yml` | Every deploy |
-| `fetch-backend-env.sh` | Copy of `deploy/fetch-backend-env.sh`: writes `backend.env` from Secrets Manager | Every deploy |
-| `.env` | `TAG` (the version running), `ORIGIN_VERIFY_SECRET`, `BACKEND_SECRET_ID` (the secret's name, `genie/backend`) and `BACKEND_SECRET_REGION` (empty = the instance's region) | `ec2-setup.sh` once; deploys update `TAG` only |
+| `docker-compose.yml` | Copy of `deploy/docker-compose.yml` | Every deploy (copied to `incoming/` first, and put back if the deploy fails) |
+| `fetch-backend-env.sh` | Copy of `deploy/fetch-backend-env.sh`: writes `backend.env` from Secrets Manager | Every deploy (via `incoming/`) |
+| `.env` | `TAG` (the last version that passed the health check), `ORIGIN_VERIFY_SECRET`, `BACKEND_SECRET_ID` (the secret's name, `genie/backend`) and `BACKEND_SECRET_REGION` (empty = the instance's region) | `ec2-setup.sh` once; deploys update `TAG` only, and only once the new version is healthy |
 | `backend.env` | The backend settings and API keys, copied from the secret (mode 600) | Every deploy, from Secrets Manager. Don't edit it: the next deploy overwrites it |
 
 If the secret can't be read, the deploy stops before it touches the running containers, and the previous `backend.env` is kept.
@@ -202,7 +202,7 @@ Delete the local `genie_deploy` files once the secret is saved, or keep them som
 Optional repository **variables** (same page, Variables tab) `VITE_VOICE_BARGE_IN` and `VITE_VOICE_INTERRUPT` set the two frontend voice switches (see `frontend/.env.example`). They are built into the page, so they take effect on the next deploy. `frontend/.env` is not used by the image.
 
 ### 8. First deploy
-Push to `main` (or Actions → **Test, build and deploy** → Run workflow). The deploy job copies the compose file and `fetch-backend-env.sh`, writes `backend.env` from the secret, pulls the images and starts them. It fails if the secret can't be read or the app is not healthy within 60 s.
+Push to `main` (or Actions → **Test, build and deploy** → Run workflow). The deploy job copies the compose file and `fetch-backend-env.sh`, writes `backend.env` from the secret, pulls the images and starts them. It fails if the secret can't be read or the app is not healthy within 60 s. In the second case it first puts the previous compose file and version back and starts them again (the job log says whether that worked). On the very first deploy there is no previous version, so the failed one is left as it is.
 
 Then check it:
 
@@ -224,7 +224,7 @@ docker compose exec backend python -m scripts.seed_incidents
 
 ## Everyday use
 - **Deploy**: push to `main`. The new version is live a few minutes later; watch it under the repository's **Actions** tab.
-- **Roll back**: Actions → **Test, build and deploy** → **Run workflow** on `main`, with `tag` set to the commit SHA to go back to (any commit that was deployed before; its images are on ghcr.io). That skips test and build.
+- **Roll back**: a deploy that fails its health check rolls itself back to the version in `TAG` in `/opt/genie/.env`. To go back to an older version by choice: Actions → **Test, build and deploy** → **Run workflow** on `main`, with `tag` set to the commit SHA to go back to (any commit that was deployed before; its images are on ghcr.io). That skips test and build.
 - **Logs**: `cd /opt/genie && docker compose logs -f backend` (or `web` for nginx). Logs are capped at 5 × 10 MB per container.
 - **Change a setting**: edit the `genie/backend` secret in Secrets Manager (**Retrieve secret value** → **Edit** → **Save**). Then either re-run the workflow (Actions → **Run workflow**, with `tag` set to the SHA that is running, so nothing is rebuilt) or run this on the instance:
   ```
@@ -248,7 +248,7 @@ copy backend\.env deploy\backend.env
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.build.yml up --build
 ```
 
-Open http://localhost:8000. It is the same port as `uvicorn --port 8000`, so stop that first. `localhost` counts as secure, so voice works. The container has no AWS credentials of its own: add `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN`) to `deploy/backend.env` for a local try. `deploy/backend.env` is git-ignored. The incident editor does not work through nginx, since requests no longer come from the backend's own machine.
+Open http://localhost:8000. It is the same port as `uvicorn --port 8000`, so stop that first. `docker-compose.build.yml` publishes it on 127.0.0.1 only (this needs Docker Compose 2.24.4 or later), so other machines on your network cannot reach it. If Docker says the `proxy` network's subnet overlaps another one, set a free `GENIE_SUBNET` in `deploy/.env`. `docker-compose.build.yml` also sets `ALLOW_NO_ORIGIN_SECRET=1`, so nginx starts without `ORIGIN_VERIFY_SECRET` and does not check `X-Origin-Verify`; never set it on EC2. `localhost` counts as secure, so voice works. The container has no AWS credentials of its own: add `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN`) to `deploy/backend.env` for a local try. `deploy/backend.env` is git-ignored. The incident editor does not work through nginx, since requests no longer come from the backend's own machine.
 
 ## Costs (roughly)
 - **t3.small**: about $15 a month on demand (less with a savings plan).
@@ -263,6 +263,7 @@ Open http://localhost:8000. It is the same port as `uvicorn --port 8000`, so sto
 | Symptom | Likely cause |
 |---|---|
 | CloudFront shows **502** or **504** | The origin is wrong (must be the public DNS name, HTTP only, port 8000), the security group lacks the CloudFront prefix list, or the containers are down (`docker compose ps`) |
+| The web container keeps restarting; `docker compose logs web` says `ORIGIN_VERIFY_SECRET is empty` | `ORIGIN_VERIFY_SECRET` in `/opt/genie/.env` is empty. Set it to the `X-Origin-Verify` value on the CloudFront origin, then run `docker compose up -d`. Deploys stop with the same message before changing anything |
 | **403** on every page | `X-Origin-Verify` in CloudFront does not match `ORIGIN_VERIFY_SECRET` in `/opt/genie/.env` (after changing `.env`, run `docker compose up -d`) |
 | Questions fail with "Knowledge base or incident data request failed" | No AWS credentials in the container (metadata hop limit not 2, or no role attached), a missing permission, or the wrong `AWS_REGION`/`KB_ID`. `docker compose logs backend` shows the AWS error |
 | Signing in does not stick | `FRONTEND_ORIGIN` or `SESSION_COOKIE_SECURE` is wrong, or the default behavior's origin request policy is not AllViewerAndCloudFrontHeaders (cookies not forwarded) |
@@ -274,4 +275,6 @@ Open http://localhost:8000. It is the same port as `uvicorn --port 8000`, so sto
 | Deploy job: `Unable to locate credentials` | No IAM role attached to the instance |
 | Deploy job: `a value cannot contain a single quote` | A key/value entry contains `'`. Change the value, or store the settings as plaintext `.env` instead |
 | Deploy job: `aws is not installed` | Run `sudo bash ec2-setup.sh` again; it installs the AWS CLI |
+| Deploy job: `did not become healthy`, then `Rolled back` | The new version is broken; the previous one is running again. The log above the rollback shows `docker compose ps` and the last 100 log lines of the failed version |
+| Deploy job: `The rollback ... did not become healthy either` | Both versions fail. Run `docker compose ps` and `docker compose logs` on the instance. A common cause is the previous images no longer being on the instance (`docker image ls`) |
 | Deploy job: `denied` when pulling | The workflow needs `packages: read` (it has it). Check the packages' **Manage Actions access** includes this repository |

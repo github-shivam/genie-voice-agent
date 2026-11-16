@@ -81,13 +81,13 @@ def test_any_chunking_rebuilds_the_final_text(seed):
 
 
 class FakeStream:
-    def __init__(self, pieces):
+    def __init__(self, pieces, stop_reason="tool_use"):
         self.events = [{"messageStart": {"role": "assistant"}}]
         self.events += [
             {"contentBlockDelta": {"delta": {"toolUse": {"input": p}}, "contentBlockIndex": 0}}
             for p in pieces
         ]
-        self.events.append({"messageStop": {"stopReason": "tool_use"}})
+        self.events.append({"messageStop": {"stopReason": stop_reason}})
         self.closed = False
 
     def __iter__(self):
@@ -172,6 +172,56 @@ def test_incident_answer_without_a_tool_call_is_none_when_streaming(monkeypatch)
     monkeypatch.setattr(llm, "_client", lambda: Silent())
     with llm.listening(lambda *a: pytest.fail("nothing to report")):
         assert llm.incident_answer("q", "record") is None
+
+
+def _run_cut_off(monkeypatch, raw, call, stop_reason="max_tokens", sentences=False):
+    """Stream `raw` (a JSON object cut off part way) and end with `stop_reason`."""
+    client = FakeStreamingClient({})
+    client.stream = FakeStream([raw[i : i + 5] for i in range(0, len(raw), 5)], stop_reason)
+    monkeypatch.setattr(llm, "_client", lambda: client)
+    events = []
+    with llm.listening(lambda kind, text: events.append((kind, text)), sentences=sentences):
+        result = call()
+    return result, events
+
+
+CUT_OFF = '{"found": true, "spoken": "Say this. Then that.", "answer": "A long answer that was cut'
+
+
+def test_an_answer_cut_off_at_the_token_limit_keeps_what_was_streamed(monkeypatch):
+    result, events = _run_cut_off(monkeypatch, CUT_OFF, lambda: llm.answer("q", CHUNKS))
+    assert result == llm.LlmAnswer(True, "A long answer that was cut", "Say this. Then that.")
+    assert ("spoken", "Say this. Then that.") in events
+    assert "".join(t for k, t in events if k == "answer") == result.answer
+
+
+def test_a_cut_off_answer_keeps_the_sentences_already_spoken(monkeypatch):
+    result, events = _run_cut_off(
+        monkeypatch, CUT_OFF, lambda: llm.answer("q", CHUNKS), sentences=True
+    )
+    assert [t for k, t in events if k == "spoken_part"] == ["Say this.", "Then that."]
+    assert result.found and result.spoken == "Say this. Then that."
+    assert result.answer == "A long answer that was cut"
+
+
+def test_a_cut_off_not_found_answer_is_still_not_found(monkeypatch):
+    raw = '{"found": false, "spoken": "Made up.", "answer": "Made up at'
+    result, events = _run_cut_off(monkeypatch, raw, lambda: llm.answer("q", CHUNKS))
+    assert result.found is False
+    assert events == []
+
+
+def test_broken_json_for_another_stop_reason_is_not_an_answer(monkeypatch):
+    result, _ = _run_cut_off(monkeypatch, CUT_OFF, lambda: llm.answer("q", CHUNKS), "end_turn")
+    assert result == llm.LlmAnswer(False, "", "")
+
+
+def test_a_cut_off_incident_answer_keeps_the_text_and_complete_fields(monkeypatch):
+    raw = '{"spoken": "It is in progress.", "answer": "- In progress\\n- Waiting on'
+    result, _ = _run_cut_off(monkeypatch, raw, lambda: llm.incident_answer("q", "record"))
+    assert result.spoken == "It is in progress."
+    assert result.answer == "- In progress\n- Waiting on"
+    assert result.teams_involved == [] and result.blocking_teams == []
 
 
 def test_streaming_is_off_without_a_listener(monkeypatch):

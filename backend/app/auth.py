@@ -95,7 +95,11 @@ def login(req: LoginRequest, response: Response):
 
 
 @router.post("/logout")
-def logout(response: Response):
+def logout(response: Response, user: users.User | None = Depends(optional_user)):
+    """Clears the cookie and, for a signed-in user, rotates the account's session key, so a copy
+    of the cookie stops working too. This signs the account out on every device."""
+    if user is not None:
+        users.rotate_session_key(user.id)
     response.delete_cookie(sessions.COOKIE_NAME, path="/")
     return {"ok": True}
 

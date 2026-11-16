@@ -172,6 +172,15 @@ def test_every_account_gets_its_own_session_key(accounts):
     assert a.session_key not in repr(a)  # never ends up in a log line
 
 
+def test_rotating_a_session_key_changes_only_that_account(accounts):
+    a = users.create_user("shivam", "Shivam", "a-long-password")
+    b = users.create_user("priya", "Priya", "a-long-password")
+    users.rotate_session_key(a.id)
+    new = users.get_user(a.id).session_key
+    assert new and new != a.session_key
+    assert users.get_user(b.id).session_key == b.session_key
+
+
 def test_a_database_from_before_session_keys_gets_them(accounts):
     import sqlite3
 
