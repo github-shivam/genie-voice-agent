@@ -5,6 +5,11 @@
 # The official nginx image substitutes ORIGIN_VERIFY_SECRET into this file when the container starts
 # (NGINX_ENVSUBST_FILTER keeps it from touching nginx's own $variables).
 
+# The maps below are built as hash tables whose buckets must fit their longest key. The origin
+# secret is 64 characters (openssl rand -hex 32), more than the default 64-byte bucket holds, so
+# nginx would refuse to start. This must come before the first map.
+map_hash_bucket_size 128;
+
 # The visitor's IP. CloudFront sends it as CloudFront-Viewer-Address ("ip:port", IPv4 or IPv6) and a
 # viewer cannot forge that header. Without CloudFront (a local run) it is the direct peer. Only
 # this single value is passed on as X-Forwarded-For: uvicorn trusts the header, so a chain that a
