@@ -131,10 +131,18 @@ def test_a_skipped_follow_up_does_not_hold_up_speech(monkeypatch):
 
 def test_with_sentence_streaming_the_follow_up_is_the_last_part(monkeypatch):
     _settings(monkeypatch, spoken_follow_up_enabled=True)
-    payload = {"found": True, "spoken": "It works. Tune the VAD.", "follow_up": "Want the steps?", "answer": "A."}
+    payload = {"found": True, "spoken_sentences": ["It works.", "Tune the VAD."], "follow_up": "Want the steps?", "answer": "A."}
     result, events = _stream(monkeypatch, payload, lambda: llm.answer("q", CHUNKS), sentences=True)
     assert [t for k, t in events if k == "spoken_part"] == ["It works.", "Tune the VAD.", "Want the steps?"]
     assert result.spoken == "It works. Tune the VAD. Want the steps?" and result.follow_up == ""
+
+
+def test_a_follow_up_that_would_pass_the_cap_is_not_spoken_after_the_sentences(monkeypatch):
+    _settings(monkeypatch, spoken_follow_up_enabled=True, voice_max_words=5)
+    payload = {"found": True, "spoken_sentences": ["One two.", "Three four."], "follow_up": "Want more?", "answer": "A."}
+    result, events = _stream(monkeypatch, payload, lambda: llm.answer("q", CHUNKS), sentences=True)
+    assert [t for k, t in events if k == "spoken_part"] == ["One two.", "Three four."]
+    assert result.spoken == "One two. Three four." and result.follow_up == ""
 
 
 def test_a_follow_up_is_added_after_the_answer_is_shortened(monkeypatch):

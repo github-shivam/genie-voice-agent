@@ -195,9 +195,14 @@ def test_an_answer_cut_off_at_the_token_limit_keeps_what_was_streamed(monkeypatc
     assert "".join(t for k, t in events if k == "answer") == result.answer
 
 
+CUT_OFF_SENTENCES = (
+    '{"found": true, "spoken_sentences": ["Say this.", "Then that."], "answer": "A long answer that was cut'
+)
+
+
 def test_a_cut_off_answer_keeps_the_sentences_already_spoken(monkeypatch):
     result, events = _run_cut_off(
-        monkeypatch, CUT_OFF, lambda: llm.answer("q", CHUNKS), sentences=True
+        monkeypatch, CUT_OFF_SENTENCES, lambda: llm.answer("q", CHUNKS), sentences=True
     )
     assert [t for k, t in events if k == "spoken_part"] == ["Say this.", "Then that."]
     assert result.found and result.spoken == "Say this. Then that."
@@ -464,40 +469,69 @@ def test_a_finished_turn_is_not_marked_cancelled(monkeypatch):
 
 
 # ---- sentence-by-sentence speech (SPOKEN_SENTENCE_STREAMING) -------------------------------
+# The tool writes the spoken answer as a list of sentences (spoken_sentences), and each item is
+# spoken as soon as it is finished: nothing has to find where a sentence ends.
 
-THREE = "First sentence here. Second one follows! Is this the third? "
+SENTENCES = ["First sentence here.", "Second one follows!", "Is this the third?"]
 LONG_PAYLOAD = {
     "found": True,
-    "spoken": THREE.strip(),
+    "spoken_sentences": SENTENCES,
     "answer": "The reading answer in detail.",
 }
 
 
 def _run_sentences(monkeypatch, payload, call, sentences=True):
     client = FakeStreamingClient(payload, step=3)
+    seen = {}
+    real = client.converse_stream
+
+    def converse_stream(**kwargs):
+        seen.update(kwargs)
+        return real(**kwargs)
+
+    client.converse_stream = converse_stream
     monkeypatch.setattr(llm, "_client", lambda: client)
     events = []
     with llm.listening(lambda kind, text: events.append((kind, text)), sentences=sentences):
         result = call()
     assert client.stream.closed
+    _run_sentences.request = seen
     return result, events
+
+
+def _spoken_property(request) -> str:
+    props = request["toolConfig"]["tools"][0]["toolSpec"]["inputSchema"]["json"]["properties"]
+    return "spoken_sentences" if "spoken_sentences" in props else "spoken"
 
 
 def test_each_finished_sentence_is_reported_as_it_is_written(monkeypatch):
     result, events = _run_sentences(monkeypatch, LONG_PAYLOAD, lambda: llm.answer("q", CHUNKS))
+    assert _spoken_property(_run_sentences.request) == "spoken_sentences"
     parts = [t for k, t in events if k == "spoken_part"]
-    assert parts == ["First sentence here.", "Second one follows!", "Is this the third?"]
+    assert parts == SENTENCES
     assert "spoken" not in [k for k, _ in events], "the single spoken event is not sent as well"
     assert "".join(t for k, t in events if k == "answer") == "The reading answer in detail."
     assert result.spoken == " ".join(parts), "the final spoken text is exactly what was spoken"
 
 
-def test_a_sentence_is_only_reported_once_its_end_is_known():
-    """A full stop at the end of what has arrived could still be part of a number like 3.5."""
-    splitter = llm.SentenceSplitter(50)
-    assert splitter.feed("It costs 3.", complete=False) == []
-    assert splitter.feed("It costs 3.5 dollars. And", complete=False) == ["It costs 3.5 dollars."]
-    assert splitter.feed("It costs 3.5 dollars. And more", complete=True) == ["And more"]
+def test_an_item_is_only_reported_once_it_is_finished():
+    """A full stop inside an item (3.5) is just text: only the closing quote ends an item."""
+    from app.json_stream import scan_string_arrays
+
+    assert scan_string_arrays('{"spoken_sentences": ["It costs 3.') == {"spoken_sentences": ([], False)}
+    assert scan_string_arrays('{"spoken_sentences": ["It costs 3.5 dollars.", "And') == {
+        "spoken_sentences": (["It costs 3.5 dollars."], False)
+    }
+    assert scan_string_arrays('{"spoken_sentences": ["A.", "B \\"q\\"."], "x": "y"}') == {
+        "spoken_sentences": (["A.", 'B "q".'], True)
+    }
+
+
+def test_the_array_scanner_reads_only_top_level_string_arrays():
+    from app.json_stream import scan_string_arrays
+
+    raw = '{"a": "s", "b": {"c": ["x"]}, "teams": ["Ops", 3, "Net"], "d": true, "e": ["o'
+    assert scan_string_arrays(raw) == {"teams": (["Ops", "Net"], True), "e": ([], False)}
 
 
 def test_the_first_sentence_goes_out_while_the_model_is_still_writing(monkeypatch):
@@ -518,7 +552,7 @@ def test_the_first_sentence_goes_out_while_the_model_is_still_writing(monkeypatc
 
 
 def test_nothing_is_spoken_before_the_answer_is_known_to_be_found(monkeypatch):
-    payload = {"found": False, "spoken": THREE, "answer": "Made up."}
+    payload = {"found": False, "spoken_sentences": SENTENCES, "answer": "Made up."}
     result, events = _run_sentences(monkeypatch, payload, lambda: llm.answer("q", CHUNKS))
     assert result.found is False
     assert events == []
@@ -529,7 +563,7 @@ def test_sentences_stop_at_the_word_cap(monkeypatch):
     monkeypatch.setattr(llm, "get_settings", lambda: s)
     payload = {
         "found": True,
-        "spoken": "One two three four. Five six seven. Eight nine ten eleven twelve. Short.",
+        "spoken_sentences": ["One two three four.", "Five six seven.", "Eight nine ten eleven twelve.", "Short."],
         "answer": "A.",
     }
     result, events = _run_sentences(monkeypatch, payload, lambda: llm.answer("q", CHUNKS))
@@ -544,37 +578,61 @@ def test_sentences_stop_at_the_word_cap(monkeypatch):
 def test_a_first_sentence_over_the_cap_falls_back_to_the_normal_path(monkeypatch):
     s = Settings(_env_file=None, voice_max_words=5)
     monkeypatch.setattr(llm, "get_settings", lambda: s)
-    spoken = "This first sentence is much too long to say. Short one."
-    payload = {"found": True, "spoken": spoken, "answer": "A."}
+    payload = {"found": True, "spoken_sentences": ["This first sentence is much too long to say.", "Short one."], "answer": "A."}
     result, events = _run_sentences(monkeypatch, payload, lambda: llm.answer("q", CHUNKS))
     assert "spoken_part" not in [k for k, _ in events]
-    assert result.spoken == spoken, "left whole for the pipeline to shorten"
+    assert result.spoken == "This first sentence is much too long to say. Short one.", "left whole for the pipeline"
 
 
-def test_a_spoken_text_without_final_punctuation_is_not_cut_short(monkeypatch):
-    payload = {"found": True, "spoken": "All good. Nothing is blocking it", "answer": "A."}
+def test_an_item_without_final_punctuation_is_still_a_sentence(monkeypatch):
+    payload = {"found": True, "spoken_sentences": ["All good.", "Nothing is blocking it"], "answer": "A."}
     result, events = _run_sentences(monkeypatch, payload, lambda: llm.answer("q", CHUNKS))
     assert [t for k, t in events if k == "spoken_part"] == ["All good.", "Nothing is blocking it"]
     assert result.spoken == "All good. Nothing is blocking it"
 
 
 def test_without_the_option_the_spoken_text_is_one_event(monkeypatch):
+    payload = {"found": True, "spoken": " ".join(SENTENCES), "answer": "The reading answer in detail."}
     result, events = _run_sentences(
-        monkeypatch, LONG_PAYLOAD, lambda: llm.answer("q", CHUNKS), sentences=False
+        monkeypatch, payload, lambda: llm.answer("q", CHUNKS), sentences=False
     )
+    assert _spoken_property(_run_sentences.request) == "spoken"
     assert [k for k, _ in events].count("spoken") == 1
     assert "spoken_part" not in [k for k, _ in events]
-    assert result.spoken == THREE.strip()
+    assert result.spoken == " ".join(SENTENCES)
 
 
 def test_incident_answers_stream_sentences_too(monkeypatch):
-    payload = {"spoken": "It is in progress. Payments L2 has it.", "answer": "- In progress"}
+    payload = {"spoken_sentences": ["It is in progress.", "Payments L2 has it."], "answer": "- In progress"}
     result, events = _run_sentences(monkeypatch, payload, lambda: llm.incident_answer("q", "record"))
+    assert _spoken_property(_run_sentences.request) == "spoken_sentences"
     assert [t for k, t in events if k == "spoken_part"] == [
         "It is in progress.",
         "Payments L2 has it.",
     ]
     assert result.spoken == "It is in progress. Payments L2 has it."
+
+
+def test_the_prompt_asks_for_a_list_of_sentences_only_when_streaming_them():
+    from app import prompts
+
+    assert '"spoken_sentences"' in prompts.answer_system_prompt(25, sentences=True)
+    assert '"spoken_sentences"' not in prompts.answer_system_prompt(25)
+    assert "found, spoken_sentences, answer" in prompts.answer_system_prompt(25, sentences=True)
+    assert "spoken_sentences, answer, teams_involved" in prompts.incident_system_prompt(25, sentences=True)
+
+
+def test_a_plain_request_never_asks_for_sentences(monkeypatch):
+    class Plain:
+        def converse(self, **kwargs):
+            self.kwargs = kwargs
+            data = {"found": True, "spoken": "One. Two.", "answer": "A."}
+            return {"output": {"message": {"content": [{"toolUse": {"name": "submit_answer", "input": data}}]}}}
+
+    client = Plain()
+    monkeypatch.setattr(llm, "_client", lambda: client)
+    assert llm.answer("q", CHUNKS).spoken == "One. Two."
+    assert _spoken_property(client.kwargs) == "spoken"
 
 
 def _settings_with(monkeypatch, **kw):

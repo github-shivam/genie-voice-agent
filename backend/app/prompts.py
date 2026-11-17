@@ -7,15 +7,15 @@ NOT_FOUND_SPOKEN = "I couldn't find that in the knowledge base."
 # most that many words.
 
 
-def _follow_up_rule(source: str, follow_up_words: int) -> str:
+def _follow_up_rule(source: str, follow_up_words: int, spoken: str = "spoken") -> str:
     if follow_up_words <= 0:
         return ""
     return (
         f'\n- "follow_up": optionally, one short question of at most {follow_up_words} words offering the user '
-        f"one next step that {source} on this question but \"spoken\" did not say (for example \"Want the "
+        f'one next step that {source} on this question but "{spoken}" did not say (for example "Want the '
         f'troubleshooting steps?" or "Should I check who is blocking it?"). Only offer what {source}: '
         "never anything else. No digits. Leave it empty when there is nothing more to offer, or when unsure. "
-        'It is said right after "spoken", so "spoken" must not end with a question of its own.'
+        f'It is said right after "{spoken}", so "{spoken}" must not end with a question of its own.'
     )
 
 
@@ -28,8 +28,22 @@ def _continuing_rule(source: str, tool: str, not_found: str) -> str:
     )
 
 
-def answer_system_prompt(target_words: int, follow_up_words: int = 0, continuing: bool = False) -> str:
-    order = "found, spoken, follow_up, answer" if follow_up_words > 0 else "found, spoken, answer"
+def _spoken_rule(sentences: bool) -> str:
+    """How the spoken field is named and shaped: one string, or (to be spoken a sentence at a time
+    while it is written) a list of sentences."""
+    if sentences:
+        return (
+            '"spoken_sentences": the spoken answer as a list of whole sentences, in the order they '
+            "are said, each one a separate item"
+        )
+    return '"spoken": a short, self-contained answer for being read aloud'
+
+
+def answer_system_prompt(
+    target_words: int, follow_up_words: int = 0, continuing: bool = False, sentences: bool = False
+) -> str:
+    spoken = "spoken_sentences" if sentences else "spoken"
+    order = f"found, {spoken}, follow_up, answer" if follow_up_words > 0 else f"found, {spoken}, answer"
     return f"""You answer questions using ONLY the passages provided inside <passages> tags.
 
 Rules:
@@ -38,7 +52,7 @@ Rules:
 - If the passages do not contain the answer, call submit_answer with found=false.
 - Always respond by calling the submit_answer tool, filling its fields in this order: {order}.
 - "answer": a complete, detailed answer for reading. Use as much length as the question needs. Markdown is allowed.
-- "spoken": a short, self-contained answer for being read aloud, like one turn in a conversation. At most {target_words} words. Plain sentences only: no markdown, bullet points, URLs, tables, or symbols. Write numbers, money, units and abbreviations the way they are spoken (for example "forty-five dollars", "ten percent", "kilometers", "for example"). It must stand on its own and give the key fact, not just a teaser; the rest is in "answer".{_follow_up_rule("the passages contain", follow_up_words)}{_continuing_rule("the passages", "submit_answer", "found=false") if continuing else ""}
+- {_spoken_rule(sentences)}, like one turn in a conversation. At most {target_words} words in all. Plain sentences only: no markdown, bullet points, URLs, tables, or symbols. Write numbers, money, units and abbreviations the way they are spoken (for example "forty-five dollars", "ten percent", "kilometers", "for example"). It must stand on its own and give the key fact, not just a teaser; the rest is in "answer".{_follow_up_rule("the passages contain", follow_up_words, spoken)}{_continuing_rule("the passages", "submit_answer", "found=false") if continuing else ""}
 - Do not mention "passages", "context", or "documents" in any field."""
 
 SHORTEN_PROMPT = """Rewrite this spoken answer so it is at most {limit} words. Keep it a complete, self-contained answer that keeps the most important facts. Use plain sentences with no markdown. Add nothing that is not already in the text. Reply with only the rewritten answer.
@@ -91,8 +105,11 @@ NO_ACTIVE_P1_TEXT ="There are no active P1 incidents right now."
 NO_LISTED_INCIDENTS_TEXT = "I couldn't find any {what}{window}."
 INCIDENT_UNAVAILABLE_TEXT = "I couldn't read the latest update for {number} just now. Please try again."
 
-def incident_system_prompt(target_words: int, follow_up_words: int = 0, continuing: bool = False) -> str:
-    fields = ["spoken", "answer", "teams_involved", "blocking_teams"]
+def incident_system_prompt(
+    target_words: int, follow_up_words: int = 0, continuing: bool = False, sentences: bool = False
+) -> str:
+    spoken = "spoken_sentences" if sentences else "spoken"
+    fields = [spoken, "answer", "teams_involved", "blocking_teams"]
     if follow_up_words > 0:
         fields.insert(1, "follow_up")
     if continuing:
@@ -108,7 +125,7 @@ Rules:
 - Refer to time relative to the current time given in the record (for example "about forty minutes ago") when that helps.
 - Always respond by calling the submit_incident_update tool, filling its fields in this order: {", ".join(fields)}.
 - "answer": for reading. Short Markdown is fine (a few bullet points).
-- "spoken": a short, self-contained answer for being read aloud, like one turn in a conversation. At most {target_words} words. Plain sentences only: no markdown, bullet points, URLs, tables, or symbols. Do not read the incident number aloud; say "this incident". Give the key fact, not just a teaser; the rest is in "answer".{_follow_up_rule("the record contains", follow_up_words)}{_continuing_rule("the record", "submit_incident_update", "found=false") if continuing else ""}
+- {_spoken_rule(sentences)}, like one turn in a conversation. At most {target_words} words in all. Plain sentences only: no markdown, bullet points, URLs, tables, or symbols. Do not read the incident number aloud; say "this incident". Give the key fact, not just a teaser; the rest is in "answer".{_follow_up_rule("the record contains", follow_up_words, spoken)}{_continuing_rule("the record", "submit_incident_update", "found=false") if continuing else ""}
 - Do not mention "record" or "tags" in any field."""
 
 
@@ -119,16 +136,39 @@ def _follow_up_field() -> dict:
     }
 
 
-def incident_tool(follow_up: bool = False, continuing: bool = False) -> dict:
-    # "spoken" comes first so speech can start while "answer" is still streaming; a follow-up offer
-    # comes right after it, since it is said with it.
+def spoken_sentences_field(target_words: int | None = None) -> dict:
+    """The spoken answer as a list of sentences. The word budget is repeated here, on the field the
+    model fills, because a list invites more items than one string invites words."""
+    budget = f" At most {target_words} words in all, usually one or two sentences." if target_words else ""
+    return {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": f"Short complete answer for speech, one sentence per item, in order.{budget}",
+    }
+
+
+def _spoken_field(sentences: bool, target_words: int | None = None) -> tuple[str, dict]:
+    if sentences:
+        return "spoken_sentences", spoken_sentences_field(target_words)
+    return "spoken", {"type": "string", "description": "Short complete answer for speech."}
+
+
+def incident_tool(
+    follow_up: bool = False,
+    continuing: bool = False,
+    sentences: bool = False,
+    target_words: int | None = None,
+) -> dict:
+    # The spoken answer comes first so speech can start while "answer" is still streaming; a
+    # follow-up offer comes right after it, since it is said with it.
     properties: dict = {}
     if continuing:
         properties["found"] = {
             "type": "boolean",
             "description": "False if the record adds nothing beyond what was already said.",
         }
-    properties["spoken"] = {"type": "string", "description": "Short complete answer for speech."}
+    name, spec = _spoken_field(sentences, target_words)
+    properties[name] = spec
     if follow_up:
         properties["follow_up"] = _follow_up_field()
     properties.update(
@@ -154,19 +194,21 @@ def incident_tool(follow_up: bool = False, continuing: bool = False) -> dict:
                 "json": {
                     "type": "object",
                     "properties": properties,
-                    "required": ["found", "answer", "spoken"] if continuing else ["answer", "spoken"],
+                    "required": ["found", "answer", name] if continuing else ["answer", name],
                 }
             },
         }
     }
 
 
-def answer_tool(follow_up: bool = False) -> dict:
-    # Field order matters: the reply is streamed, and speech starts as soon as "found" and "spoken"
-    # (and the follow-up offer said with it) have arrived, while "answer" is still being written.
+def answer_tool(follow_up: bool = False, sentences: bool = False, target_words: int | None = None) -> dict:
+    # Field order matters: the reply is streamed, and speech starts as soon as "found" and the
+    # spoken answer (each of its sentences, with `sentences`) have arrived, while "answer" is still
+    # being written. The follow-up offer is said right after it.
+    name, spec = _spoken_field(sentences, target_words)
     properties: dict = {
         "found": {"type": "boolean", "description": "False if the passages do not contain the answer."},
-        "spoken": {"type": "string", "description": "Short complete answer for speech."},
+        name: spec,
     }
     if follow_up:
         properties["follow_up"] = _follow_up_field()

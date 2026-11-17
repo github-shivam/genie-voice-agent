@@ -117,15 +117,75 @@ def _median(values) -> str:
     return f"{statistics.median(values):6.0f}" if values else "     -"
 
 
+def _first_answer_audio(r: dict) -> float | None:
+    return r.get("answer_audio_ms") if "answer_audio_ms" in r else r.get("answer_ms") or r.get("done_ms")
+
+
+def _compare(base: str, questions: list[dict], setting: str, tts: bool, out: str | None) -> int:
+    """Each question asked with `setting` off and on, alternating which goes first, so drift in
+    the models' speed affects both alike."""
+    from app.config import get_settings
+
+    s = get_settings()
+    if not isinstance(getattr(s, setting, None), bool):
+        print(f"{setting} is not a boolean setting")
+        return 2
+    asked = [q for q in questions if q["group"] != "chat"]  # small talk never reaches the worker
+    pairs = []
+    with httpx.Client(timeout=60) as client:
+        for i, q in enumerate(asked):
+            got = {}
+            for mode in ((False, True) if i % 2 == 0 else (True, False)):
+                setattr(s, setting, mode)
+                got[mode] = _ask(client, base, q["q"], tts)
+            pairs.append({**q, "off": got[False], "on": got[True]})
+            off, on = _first_answer_audio(got[False]), _first_answer_audio(got[True])
+            print(
+                f"[{q['group']:<8}] first answer {'audio' if tts else 'event'} off {_ms(off)}  on {_ms(on)}  "
+                f"words {got[False]['spoken_words']:>3}/{got[True]['spoken_words']:<3} {q['q']!r}"
+            )
+    setattr(s, setting, False)
+
+    def diffs(key):
+        return [p["on"][key] - p["off"][key] for p in pairs if p["on"].get(key) is not None and p["off"].get(key) is not None]
+
+    print(f"\n{setting}: on minus off, median over {len(pairs)} questions (negative = faster with it on)")
+    for label, values in (
+        ("first answer event", diffs("answer_ms")),
+        ("done", diffs("done_ms")),
+        ("first answer audio", [
+            _first_answer_audio(p["on"]) - _first_answer_audio(p["off"])
+            for p in pairs
+            if _first_answer_audio(p["on"]) is not None and _first_answer_audio(p["off"]) is not None
+        ]),
+        ("spoken words", diffs("spoken_words")),
+    ):
+        if values:
+            print(f"  {label:<20} {statistics.median(values):+7.0f}   ({len(values)} pairs)")
+    for mode in ("off", "on"):
+        print(f"  median first answer audio, {mode}: {_median(_first_answer_audio(p[mode]) for p in pairs)} ms")
+    if out:
+        Path(out).write_text(json.dumps(pairs, indent=2), encoding="utf-8")
+    return 0
+
+
 def main_() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--tts", action="store_true", help="also time the first audio bytes")
     parser.add_argument("--limit", type=int, default=20, help="at most this many questions")
     parser.add_argument("--out", help="write the results to this JSON file")
+    parser.add_argument(
+        "--ab",
+        metavar="SETTING",
+        help="compare a boolean setting off and on (e.g. spoken_sentence_streaming): each question "
+        "is asked once each way, in alternating order, and the paired differences are reported",
+    )
     args = parser.parse_args()
 
     questions = json.loads(QUESTIONS_FILE.read_text(encoding="utf-8"))[: args.limit]
     base = _serve()
+    if args.ab:
+        return _compare(base, questions, args.ab, args.tts, args.out)
     results = []
     with httpx.Client(timeout=60) as client:
         for q in questions:

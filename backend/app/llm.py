@@ -1,6 +1,5 @@
 import json
 import logging
-import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -11,7 +10,7 @@ import boto3
 
 from . import conversation, turn
 from .config import get_settings
-from .json_stream import scan_object
+from .json_stream import scan_object, scan_string_arrays
 from .kb import Chunk
 from .prompts import (
     SHORTEN_PROMPT,
@@ -81,17 +80,13 @@ def _conversation_block() -> str:
     return f"<conversation>\n{history}\n</conversation>\n\n" if history else ""
 
 
-_SENTENCE_END = re.compile(r"[.!?]+[\"')\]]*(?=\s)")
+class SpokenSentences:
+    """The spoken answer's sentences, taken as the model finishes each item of `spoken_sentences`.
 
-
-class SentenceSplitter:
-    """Cuts the spoken answer into sentences while the model is still writing it.
-
-    `feed` is given everything of the spoken field written so far and returns the sentences that
-    have been completed since the last call. A sentence is complete once it ends in . ! or ? and
-    whitespace follows, or once the field itself is complete (so its last words are never lost,
-    even without final punctuation). It stops at the word cap: a sentence that would take the
-    total over `limit` is not returned, nor is anything after it.
+    The sentences are separate items of the tool call (see prompts.SPOKEN_SENTENCES_FIELD), so
+    nothing here has to find where a sentence ends. `take` is given the items finished so far and
+    returns those not seen before that fit the word cap. It stops at the cap: an item that would take
+    the total over `limit` is not returned, nor is anything after it.
     """
 
     def __init__(self, limit: int):
@@ -99,44 +94,44 @@ class SentenceSplitter:
         self.parts: list[str] = []
         self.capped = False
         self._words = 0
-        self._consumed = 0
+        self._seen = 0
 
-    def _take(self, sentence: str) -> str | None:
-        sentence = " ".join(sentence.split())
-        if not sentence:
-            return None
-        words = word_count(sentence)
-        if self.capped or self._words + words > self.limit:
-            self.capped = True
-            return None
-        self._words += words
-        self.parts.append(sentence)
-        return sentence
+    def take(self, items: list) -> list[str]:
+        new: list[str] = []
+        for item in items[self._seen :]:
+            self._seen += 1
+            sentence = " ".join(str(item).split())
+            if self.capped or not sentence:
+                continue
+            words = word_count(sentence)
+            if self._words + words > self.limit:
+                self.capped = True
+                continue
+            self._words += words
+            self.parts.append(sentence)
+            new.append(sentence)
+        return new
 
-    def feed(self, text: str, complete: bool) -> list[str]:
-        found: list[str] = []
-        while not self.capped:
-            rest = text[self._consumed :]
-            stripped = rest.lstrip()
-            self._consumed += len(rest) - len(stripped)
-            match = _SENTENCE_END.search(stripped)
-            if match:
-                self._consumed += match.end()
-                sentence = self._take(stripped[: match.end()])
-            elif complete and stripped:
-                self._consumed += len(stripped)
-                sentence = self._take(stripped)
-            else:
-                break
-            if sentence:
-                found.append(sentence)
-        return found
+    def add(self, extra: str) -> bool:
+        """Add one more part (the follow-up offer), if it fits."""
+        extra = " ".join(extra.split())
+        if not extra or self.capped or self._words + word_count(extra) > self.limit:
+            return False
+        self._words += word_count(extra)
+        self.parts.append(extra)
+        return True
 
 
 def _follow_up_settled(fields: dict, partial: tuple[str, str] | None) -> bool:
-    """Whether the follow-up offer, which comes right after "spoken", is known: written, or skipped
-    because the model went on to the reading answer."""
+    """Whether the follow-up offer, which comes right after the spoken answer, is known: written,
+    or skipped because the model went on to the reading answer."""
     return "follow_up" in fields or "answer" in fields or bool(partial and partial[0] == "answer")
+
+
+def _joined(items) -> str:
+    if not isinstance(items, list):
+        return ""
+    return " ".join(" ".join(str(i).split()) for i in items if str(i).strip())
 
 
 def _stream_tool_input(
@@ -152,9 +147,10 @@ def _stream_tool_input(
     With `gate`, nothing is reported until that boolean field is true, so an answer the
     model marks as not found is never spoken or shown.
 
-    With `sentences`, the spoken field is reported sentence by sentence ("spoken_part") as it is
-    written, and the returned input's `spoken` is exactly those sentences joined. If no whole
-    sentence fits the word cap, the single "spoken" report is used as usual.
+    With `sentences`, the tool writes the spoken answer as `spoken_sentences`, a list of sentences,
+    and each item is reported ("spoken_part") as soon as it is finished, within the word cap. The
+    returned input's `spoken` is exactly those sentences joined. If not even the first fits the cap,
+    nothing is reported and `spoken` is all of them, for the pipeline to shorten.
 
     With `follow_up`, the spoken answer is reported once the follow-up offer after it is known, with
     the offer added if it passes the checks and fits the cap (`with_follow_up`); with `sentences` it
@@ -168,7 +164,7 @@ def _stream_tool_input(
     spoken_said: str | None = None  # the single "spoken" report, as sent
     follow_up_used = False
     answer_sent = 0
-    splitter = SentenceSplitter(limit) if sentences else None
+    taken = SpokenSentences(limit) if sentences else None
     stop_reason = None
     try:
         for event in stream:
@@ -184,34 +180,30 @@ def _stream_tool_input(
             fields, partial = scan_object(raw)
             if gate and fields.get(gate) is not True:
                 continue
-
-            spoken = fields.get("spoken")
             settled = not follow_up or _follow_up_settled(fields, partial)
-            if splitter:
-                written = spoken if isinstance(spoken, str) else None
-                if written is None and partial and partial[0] == "spoken":
-                    written = partial[1]
-                for sentence in splitter.feed(written or "", complete=isinstance(spoken, str)):
+
+            if taken:
+                items, closed = scan_string_arrays(raw).get("spoken_sentences", ([], False))
+                for sentence in taken.take(items):
                     listener("spoken_part", sentence)
-                if follow_up and splitter.parts and isinstance(spoken, str) and settled and not follow_up_used:
+                if follow_up and closed and taken.parts and settled and not follow_up_used:
                     follow_up_used = True
-                    so_far = " ".join(splitter.parts)
-                    extra = with_follow_up(so_far, str(fields.get("follow_up") or ""), limit)[len(so_far) :].strip()
-                    if extra and not splitter.capped:
-                        splitter.parts.append(extra)
-                        listener("spoken_part", extra)
-            if splitter and splitter.parts:
-                pass  # already being spoken sentence by sentence
-            elif not spoken_sent and isinstance(spoken, str) and spoken.strip() and settled:
-                spoken_sent = True
-                # Too long: left for the pipeline, which shortens it before speech.
-                if word_count(spoken.strip()) <= limit:
-                    said = spoken.strip()
-                    if follow_up:
-                        follow_up_used = True
-                        said = with_follow_up(said, str(fields.get("follow_up") or ""), limit)
-                    spoken_said = said
-                    listener("spoken", said)
+                    so_far = " ".join(taken.parts)
+                    extra = with_follow_up(so_far, str(fields.get("follow_up") or ""), limit)[len(so_far) :]
+                    if taken.add(extra):
+                        listener("spoken_part", taken.parts[-1])
+            else:
+                spoken = fields.get("spoken")
+                if not spoken_sent and isinstance(spoken, str) and spoken.strip() and settled:
+                    spoken_sent = True
+                    # Too long: left for the pipeline, which shortens it before speech.
+                    if word_count(spoken.strip()) <= limit:
+                        said = spoken.strip()
+                        if follow_up:
+                            follow_up_used = True
+                            said = with_follow_up(said, str(fields.get("follow_up") or ""), limit)
+                        spoken_said = said
+                        listener("spoken", said)
 
             text = fields.get("answer")
             if text is None and partial and partial[0] == "answer":
@@ -232,15 +224,17 @@ def _stream_tool_input(
         data, partial = scan_object(raw)
         if partial:
             data[partial[0]] = partial[1]
+        if sentences:
+            data["spoken_sentences"] = scan_string_arrays(raw).get("spoken_sentences", ([], False))[0]
         if gate and data.get(gate) is not True:
             return None
         log.warning("Model hit the token limit; using the %d characters received", len(raw))
     if not isinstance(data, dict):
         return None
-    if splitter and splitter.parts:
+    if taken is not None:
         # What was spoken is final: the answer's spoken text must match it exactly.
-        data["spoken"] = " ".join(splitter.parts)
-        if follow_up_used:
+        data["spoken"] = " ".join(taken.parts) if taken.parts else _joined(data.get("spoken_sentences"))
+        if taken.parts and follow_up_used:
             data["follow_up"] = ""  # already one of the parts, if it was usable
     elif follow_up_used and spoken_said is not None:
         data["spoken"] = spoken_said
@@ -262,16 +256,25 @@ def _tool_input(
         # No temperature: Claude 5 models reject it. The forced tool call keeps the output structured.
         inferenceConfig={"maxTokens": 2048},
     )
+    properties = tool["toolSpec"]["inputSchema"]["json"]["properties"]
+    sentences = "spoken_sentences" in properties
     listener = _listener.get()
     if listener is not None:
-        follow_up = "follow_up" in tool["toolSpec"]["inputSchema"]["json"]["properties"]
-        return _stream_tool_input(request, listener, gate, _sentences.get(), follow_up)
+        return _stream_tool_input(request, listener, gate, sentences, "follow_up" in properties)
     resp = _client().converse(**request)
     for block in resp["output"]["message"]["content"]:
         tool_use = block.get("toolUse")
         if tool_use and tool_use["name"] == name:
-            return tool_use["input"]
+            data = tool_use["input"]
+            if sentences and isinstance(data, dict):
+                data["spoken"] = _joined(data.get("spoken_sentences"))
+            return data
     return None
+
+
+def _speak_by_sentence() -> bool:
+    """Whether this answer is streamed to a listener that wants it a sentence at a time."""
+    return _listener.get() is not None and _sentences.get()
 
 
 def _follow_up_words() -> int:
@@ -304,8 +307,12 @@ def answer(
         f"{_continuing_block(already_said, original_question)}Question: {question}"
     )
     words = _follow_up_words()
-    system = answer_system_prompt(get_settings().spoken_target_words, words, bool(already_said))
-    data = _tool_input(system, answer_tool(words > 0), user_text, gate="found")
+    by_sentence = _speak_by_sentence()
+    system = answer_system_prompt(
+        get_settings().spoken_target_words, words, bool(already_said), by_sentence
+    )
+    tool = answer_tool(words > 0, by_sentence, get_settings().spoken_target_words)
+    data = _tool_input(system, tool, user_text, gate="found")
     if data is None:
         # The model did not call the tool: treat as not answerable rather than guess.
         return LlmAnswer(found=False, answer="", spoken="")
@@ -344,9 +351,13 @@ def incident_answer(
     )
     words = _follow_up_words()
     continuing = bool(already_said)
-    system = incident_system_prompt(get_settings().spoken_target_words, words, continuing)
+    by_sentence = _speak_by_sentence()
+    system = incident_system_prompt(get_settings().spoken_target_words, words, continuing, by_sentence)
     data = _tool_input(
-        system, incident_tool(words > 0, continuing), user_text, gate="found" if continuing else None
+        system,
+        incident_tool(words > 0, continuing, by_sentence, get_settings().spoken_target_words),
+        user_text,
+        gate="found" if continuing else None,
     )
     if data is None or (continuing and data.get("found") is not True):
         return None
