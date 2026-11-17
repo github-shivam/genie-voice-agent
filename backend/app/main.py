@@ -289,6 +289,8 @@ async def chat_stream(req: ChatRequest, request: Request, user=Depends(chat_guar
         if kind == "spoken" or (kind == "spoken_part" and not spoke_parts):
             spoke_parts.append(kind)
             log.info("Worker spoke after %d ms", state.elapsed_ms())
+            if agent:
+                talker.worker_latency().record(state.elapsed_ms())
         put({"type": kind, "text": text})
 
     def work():
@@ -310,6 +312,8 @@ async def chat_stream(req: ChatRequest, request: Request, user=Depends(chat_guar
                 log.info("Turn cancelled after %d ms", state.elapsed_ms())
             elif state.claim("worker"):
                 log.info("Worker finished after %d ms", state.elapsed_ms())
+                if agent and not spoke_parts:  # nothing was streamed: the answer starts now
+                    talker.worker_latency().record(state.elapsed_ms())
                 put({"type": "done", "response": response.model_dump()})
         except turn.TurnCancelled:
             # The talker has answered this turn, or the browser abandoned it.

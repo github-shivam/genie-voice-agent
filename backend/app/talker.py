@@ -11,7 +11,8 @@ always comes from the worker, so it stays grounded in the knowledge base or the 
 
 import hashlib
 import logging
-import re
+import threading
+from collections import deque
 from dataclasses import dataclass
 from typing import Callable
 
@@ -36,16 +37,42 @@ log = logging.getLogger("voice_ai_genie")
 CATEGORIES = ("greeting", "thanks", "goodbye", "capabilities", "repeat", "action_reply", "question")
 # Messages the worker (the agent) answers; the talker only acknowledges them.
 WORKER_CATEGORIES = ("question", "action_reply")
-MAX_ACK_WORDS = 14
-# An acknowledgement that arrives this late no longer sounds like an immediate reaction.
-MAX_ACK_DELAY_SECS = 3.0
 # Narration: at most this many progress lines, never closer together than MIN_GAP_SECS.
 MAX_PROGRESS_LINES = 2
 MIN_GAP_SECS = 4.0
 # "Still working" lines at these seconds into the turn.
 WAITING_AT_SECS = (6.0, 12.0)
 
-_DIGIT_RE = re.compile(r"\d")
+
+class WorkerLatency:
+    """How long recent answers took to start (ms), in memory, for this backend instance."""
+
+    def __init__(self, size: int):
+        self._times: deque[float] = deque(maxlen=max(1, size))
+        self._lock = threading.Lock()
+
+    def record(self, ms: float) -> None:
+        with self._lock:
+            self._times.append(ms)
+
+    def expected(self, percentile: float, min_samples: int) -> float | None:
+        """The `percentile` of the recent times, or None with fewer than `min_samples`."""
+        with self._lock:
+            times = sorted(self._times)
+        if not times or len(times) < max(1, min_samples):
+            return None
+        rank = min(len(times) - 1, max(0, round(percentile / 100 * (len(times) - 1))))
+        return times[rank]
+
+
+_latency: WorkerLatency | None = None
+
+
+def worker_latency() -> WorkerLatency:
+    global _latency
+    if _latency is None:
+        _latency = WorkerLatency(get_settings().talker_latency_window)
+    return _latency
 
 
 @dataclass
@@ -96,22 +123,37 @@ def classify_turn(
     return None
 
 
-def clean_ack(text: str, name: str = "", name_allowed: bool = False) -> str:
-    """The model's acknowledgement if it is safe to say, else "".
+def check_spoken_line(
+    text: str,
+    max_words: int | None = None,
+    name: str = "",
+    name_allowed: bool = False,
+) -> str:
+    """`text` if it is safe to say as a line of its own, else "".
 
-    It must be one short plain line with no digits, because it is spoken before anything has
-    been looked up and so must not carry details. The person's name may appear once, and only
-    when `name_allowed`; the model may have picked it up from the conversation otherwise.
+    Used for every line a model writes that is not the grounded answer itself. It must be one short
+    plain line (at most `max_words`, by default SPOKEN_LINE_MAX_WORDS) with none of
+    SPOKEN_LINE_FORBIDDEN_CHARS and no digits, because it must not carry details: a number could
+    be a fact nothing looked up. The person's name may appear once, and only when `name_allowed`;
+    the model may have picked it up from the conversation otherwise.
     """
-    text = " ".join(text.split())
-    if not text or len(text.split()) > MAX_ACK_WORDS or _DIGIT_RE.search(text):
+    s = get_settings()
+    limit = s.spoken_line_max_words if max_words is None else max_words
+    text = " ".join(str(text or "").split())
+    if not text or len(text.split()) > limit or any(ch.isdigit() for ch in text):
         return ""
-    if any(ch in text for ch in "*#`_[]<>|"):
+    if any(ch in text for ch in s.spoken_line_forbidden_chars):
         return ""
     count = personalize.mentions(text, name)
     if count > 1 or (count == 1 and not name_allowed):
         return ""
     return text
+
+
+def clean_ack(text: str, name: str = "", name_allowed: bool = False) -> str:
+    """The model's acknowledgement if it is safe to say, else "" (see `check_spoken_line`). It is
+    spoken before anything has been looked up, so it must not carry details."""
+    return check_spoken_line(text, name=name, name_allowed=name_allowed)
 
 
 def _pick(options: tuple[str, ...], seed: str) -> str:
@@ -239,10 +281,30 @@ class Talker:
             ack = clean_ack(turn.ack, self.address.name, bool(name)) if turn else ""
             ack = ack or canned_ack(question, name)
             said = False
-            if self.state.elapsed() <= MAX_ACK_DELAY_SECS:
+            if self._ack_is_due():
                 said = self._say("ack", ack)
             if name and not (said and personalize.mentions(ack, name)):
                 self.address.give_back()  # the name was not actually said, so it is still due
             self._wait_and_reassure()
         except Exception:
             log.exception("Talker failed")
+
+    def _ack_is_due(self) -> bool:
+        """Whether to say the acknowledgement now that it is ready. It is held until
+        TALKER_ACK_AFTER_MS into the turn and dropped if the answer started meanwhile, skipped when
+        recent answers have been faster than that, and dropped once it is too late to sound like a
+        reaction. `_say` drops it too if the answer has started."""
+        s = get_settings()
+        gate = s.talker_ack_after_ms / 1000
+        if s.talker_ack_adaptive and gate > 0:
+            expected = worker_latency().expected(
+                s.talker_latency_percentile, s.talker_latency_min_samples
+            )
+            if expected is not None and expected < s.talker_ack_after_ms:
+                log.info("Talker skipped the acknowledgement: answers lately start after %d ms", expected)
+                return False
+        remaining = gate - self.state.elapsed()
+        # Waiting is real time (an Event); a fake clock only decides how long.
+        if remaining > 0 and self.state.answered.wait(remaining):
+            return False  # the answer started first (or nobody is listening any more)
+        return self.state.elapsed() * 1000 <= s.talker_ack_max_delay_ms

@@ -51,6 +51,9 @@ def _fresh_rate_limits(monkeypatch):
         monkeypatch.setattr(rate_limit, name, None)
     monkeypatch.setattr(quota, "_hourly", None)
     monkeypatch.setattr(quota, "_continuations", None)
+    from app import talker
+
+    monkeypatch.setattr(talker, "_latency", None)  # recent answer times are per test too
 
 
 @pytest.fixture(autouse=True)

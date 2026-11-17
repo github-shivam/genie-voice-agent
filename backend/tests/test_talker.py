@@ -167,10 +167,126 @@ def test_nothing_is_said_once_the_worker_has_the_turn(agent, monkeypatch):
 
 def test_a_very_late_acknowledgement_is_dropped(agent, monkeypatch):
     t, state, events, _ = agent
-    state.started -= talker.MAX_ACK_DELAY_SECS + 1
+    state.started -= Settings(_env_file=None).talker_ack_max_delay_ms / 1000 + 1
     _classify(monkeypatch, TalkerTurn("question", "Sure."))
     t.run("q", None)
     assert events == []
+
+
+def _talker_settings(monkeypatch, **kw):
+    s = Settings(_env_file=None, **kw)
+    monkeypatch.setattr(talker, "get_settings", lambda: s)
+    return s
+
+
+def test_the_late_limit_comes_from_config(agent, monkeypatch):
+    t, state, events, _ = agent
+    _talker_settings(monkeypatch, talker_ack_max_delay_ms=500)
+    state.started -= 0.6
+    _classify(monkeypatch, TalkerTurn("question", "Sure."))
+    t.run("q", None)
+    assert events == []
+
+
+def _live_agent():
+    """A talker on the real clock, for the acknowledgement gate (it waits in real time)."""
+    state, events = turn.TurnState(), []
+    return Talker(state, events.append, address=personalize.Address(None, hour=10)), state, events
+
+
+def test_the_acknowledgement_waits_for_the_gate_and_is_said_if_no_answer_came(monkeypatch):
+    _talker_settings(monkeypatch, talker_ack_after_ms=150)
+    _classify(monkeypatch, TalkerTurn("question", "Sure, checking."))
+    t, state, events = _live_agent()
+    state.finished.set()  # no "still working" lines
+    started = time.monotonic()
+    assert t._ack_is_due() is True
+    assert time.monotonic() - started >= 0.14
+
+
+def test_an_answer_that_arrives_before_the_gate_drops_the_acknowledgement(monkeypatch):
+    _talker_settings(monkeypatch, talker_ack_after_ms=2000)
+    _classify(monkeypatch, TalkerTurn("question", "Sure, checking."))
+    t, state, events = _live_agent()
+    import threading
+
+    threading.Timer(0.05, lambda: state.claim("worker")).start()
+    started = time.monotonic()
+    t.run("what is stt?", None)
+    assert events == []
+    assert time.monotonic() - started < 1  # woken by the answer, not by the gate
+
+
+def test_with_the_gate_at_zero_the_acknowledgement_does_not_wait(agent, monkeypatch):
+    t, _, events, _ = agent
+    _classify(monkeypatch, TalkerTurn("question", "Sure."))
+    started = time.monotonic()
+    t.run("q", None)
+    assert events and time.monotonic() - started < 0.5
+
+
+def test_adaptive_skips_the_acknowledgement_when_answers_have_been_fast(agent, monkeypatch):
+    t, state, events, clock = agent
+    _talker_settings(
+        monkeypatch,
+        talker_ack_after_ms=1000,
+        talker_ack_adaptive=True,
+        talker_latency_min_samples=3,
+    )
+    _classify(monkeypatch, TalkerTurn("question", "Sure."))
+    for ms in (400, 500, 600):
+        talker.worker_latency().record(ms)
+    clock.now = 1.5  # past the gate already: only the adaptive check can stop it
+    t.run("q", None)
+    assert events == []
+
+
+def test_adaptive_still_acknowledges_when_answers_have_been_slow(agent, monkeypatch):
+    t, state, events, clock = agent
+    _talker_settings(
+        monkeypatch,
+        talker_ack_after_ms=1000,
+        talker_ack_adaptive=True,
+        talker_latency_min_samples=3,
+    )
+    _classify(monkeypatch, TalkerTurn("question", "Sure."))
+    for ms in (2400, 3000, 3600):
+        talker.worker_latency().record(ms)
+    clock.now = 1.5
+    t.run("q", None)
+    assert [e["text"] for e in events] == ["Sure."]
+
+
+def test_adaptive_needs_enough_samples(agent, monkeypatch):
+    t, state, events, clock = agent
+    _talker_settings(
+        monkeypatch, talker_ack_after_ms=1000, talker_ack_adaptive=True, talker_latency_min_samples=5
+    )
+    _classify(monkeypatch, TalkerTurn("question", "Sure."))
+    talker.worker_latency().record(100)
+    clock.now = 1.5
+    t.run("q", None)
+    assert [e["text"] for e in events] == ["Sure."]
+
+
+def test_worker_latency_percentile_and_window():
+    w = talker.WorkerLatency(3)
+    assert w.expected(50, 1) is None
+    for ms in (100, 900, 200, 300):  # the oldest falls out of the window
+        w.record(ms)
+    assert w.expected(50, 1) == 300
+    assert w.expected(0, 1) == 200 and w.expected(100, 1) == 900
+    assert w.expected(50, 4) is None
+
+
+def test_the_spoken_line_checks_come_from_config(monkeypatch):
+    _talker_settings(monkeypatch, spoken_line_max_words=3, spoken_line_forbidden_chars="~")
+    assert talker.check_spoken_line("Sure, let me check.") == ""
+    assert talker.check_spoken_line("Sure, checking now.") == "Sure, checking now."
+    assert talker.check_spoken_line("Sure ~ checking") == ""
+    assert talker.check_spoken_line("**Sure**") == "**Sure**"  # markdown is allowed by this config
+    assert talker.check_spoken_line("Check three ٣") == ""  # any digit, in any script
+    assert talker.check_spoken_line("One two three four", max_words=4) == "One two three four"
 
 
 @pytest.mark.parametrize("category", ["greeting", "thanks", "goodbye", "capabilities"])
@@ -305,7 +421,8 @@ def test_still_working_lines_follow_the_wait(agent, monkeypatch):
 
 def test_the_acknowledgement_deadline_is_read_from_the_turns_clock(agent, monkeypatch):
     t, state, events, clock = agent
-    clock.now = talker.MAX_ACK_DELAY_SECS + 1  # only the injected clock says it is late
+    # Only the injected clock says it is late.
+    clock.now = Settings(_env_file=None).talker_ack_max_delay_ms / 1000 + 1
     _classify(monkeypatch, TalkerTurn("question", "Sure."))
     t.run("q", None)
     assert events == []

@@ -50,6 +50,23 @@ class Settings(BaseSettings):
     # Empty model id = canned acknowledgements only, with no model call.
     talker_enabled: bool = True
     talker_model_id: str = "us.anthropic.claude-haiku-5-5"
+    # The acknowledgement is only said if no part of the answer has arrived this long into the
+    # turn, so a fast answer never waits behind "let me look that up". 0 = as soon as it is ready.
+    talker_ack_after_ms: int = 0
+    # An acknowledgement ready later than this no longer sounds like a reaction and is not said.
+    talker_ack_max_delay_ms: int = 2000
+    # Skip the acknowledgement when recent answers have been arriving faster than the gate above:
+    # the TALKER_LATENCY_PERCENTILE of the last TALKER_LATENCY_WINDOW answers (kept in memory per
+    # backend instance), once there are at least TALKER_LATENCY_MIN_SAMPLES of them.
+    talker_ack_adaptive: bool = False
+    talker_latency_window: int = 50
+    talker_latency_percentile: float = 50.0
+    talker_latency_min_samples: int = 5
+    # What any model-written line spoken before or instead of the answer must pass (the
+    # acknowledgement, and the replies and offers added later): at most this many words, none of
+    # these characters (markdown), and no digits.
+    spoken_line_max_words: int = 14
+    spoken_line_forbidden_chars: str = "*#`_[]<>|"
     # Start the knowledge-base search while the agent is still deciding.
     speculative_retrieval: bool = True
 
