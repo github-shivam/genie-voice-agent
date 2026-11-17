@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -120,6 +121,26 @@ class Settings(BaseSettings):
     continue_answer_enabled: bool = False
     continue_answer_ttl_secs: int = 600
     answer_memory_table: str = "genie_answer_memory"
+
+    # The conversation the models see (conversation.py). The browser sends its recent turns; the
+    # backend keeps the newest that fit this many tokens (estimated as characters divided by
+    # HISTORY_CHARS_PER_TOKEN), no single turn over HISTORY_TURN_TOKEN_LIMIT. The defaults match the
+    # old six turns of up to 600 characters.
+    history_token_budget: int = 900
+    history_turn_token_limit: int = 150
+    history_chars_per_token: float = Field(default=4.0, gt=0)
+    # For an answer that was spoken in voice mode, show the models what was said aloud (and that a
+    # longer written answer was on screen) instead of the written answer.
+    history_spoken_for_voice: bool = False
+    # Turns that no longer fit are folded into a short summary written by a small model (empty =
+    # TALKER_MODEL_ID), for reference only, like the rest of the conversation. It is made in the
+    # background and kept in memory (HISTORY_SUMMARY_CACHE_SIZE summaries per backend instance), so
+    # it is never waited for and not rewritten every turn.
+    history_summary_enabled: bool = False
+    history_summary_model_id: str = ""
+    history_summary_max_words: int = 80
+    history_summary_max_tokens: int = 300
+    history_summary_cache_size: int = 256
     # Voice turns only: speak the answer a sentence at a time, as the model writes it, instead of
     # after the whole spoken field. Faster to start, but a sentence already spoken can no longer be
     # rewritten, so the spoken answer is then whole sentences cut at VOICE_MAX_WORDS.

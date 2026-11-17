@@ -404,9 +404,11 @@ export default function App() {
     let text = "";
     let spokenStarted = null; // what has been queued for speech so far, to see if it is all there is
     const spokenParts = []; // sentences of the answer already queued (sentence streaming)
+    // `voice`: the answer was spoken in voice mode, so its history turn says what was said aloud.
+    const spokenAloud = voiceOpenRef.current;
     const message = () => {
       if (id === null) {
-        id = add({ role: "assistant", text: "", spoken: "" });
+        id = add({ role: "assistant", text: "", spoken: "", voice: spokenAloud });
         setStatus("");
       }
       return id;
@@ -477,7 +479,7 @@ export default function App() {
         choices: res.choices,
         pendingAction: res.pending_action,
       };
-      if (id === null) id = add({ role: "assistant", ...final });
+      if (id === null) id = add({ role: "assistant", voice: spokenAloud, ...final });
       else patch(id, final);
       // Answers that were not streamed, or whose spoken text changed, are spoken now.
       if (shouldSpeak() && spokenStarted !== res.spoken) speakAnswer(id, res.spoken, myTurn);
@@ -517,6 +519,7 @@ export default function App() {
       if (res.incident) incidentRef.current = res.incident.number;
       const id = add({
         role: "assistant",
+        voice: voiceOpenRef.current,
         text: res.answer,
         spoken: res.spoken,
         sources: res.sources,

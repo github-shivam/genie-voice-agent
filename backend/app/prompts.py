@@ -276,6 +276,28 @@ SUBMIT_TALK_TOOL = {
     }
 }
 
+# --- Conversation memory -----------------------------------------------------------------
+# Older turns that no longer fit the history budget are folded into a summary (summary.py). It is
+# shown to the models as reference only, never as a source of facts.
+
+HISTORY_SUMMARY_PROMPT = """You keep a running summary of a conversation between a user and Genie, an assistant for voice AI questions and IT incidents. You get the summary so far (if any) and the turns to add to it.
+
+Call the summarize tool with "summary": at most {max_words} words, plain text, saying what the user asked about and what was discussed (topics, incidents by title or number, what the user decided), so later questions such as "the first one" or "that outage" can be understood. Record what was discussed, not the details of the answers: those are looked up again whenever they are needed. Never add anything that is not in the turns."""
+
+SUMMARIZE_TOOL = {
+    "toolSpec": {
+        "name": "summarize",
+        "description": "Give the updated summary of the conversation.",
+        "inputSchema": {
+            "json": {
+                "type": "object",
+                "properties": {"summary": {"type": "string"}},
+                "required": ["summary"],
+            }
+        },
+    }
+}
+
 # --- Turn taking -------------------------------------------------------------------------
 # In voice mode a small model judges whether the person has finished speaking (eot.py). It only
 # returns a judgement; nothing it writes is said or shown.

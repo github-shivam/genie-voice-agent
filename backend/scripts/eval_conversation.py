@@ -6,6 +6,7 @@ Run from the backend folder:
 
 Groups:
   end_of_turn  has the person finished speaking? (eot.py). One small-model call per case.
+  summary      the rolling summary of older turns (summary.py). One small-model call per case.
 
 Nothing is written anywhere: changing incidents and the incident editor are forced off.
 """
@@ -96,7 +97,36 @@ def eval_end_of_turn(cases: list[dict], workers: int) -> bool:
     return len(right) == len(cases)
 
 
-GROUPS = {"end_of_turn": eval_end_of_turn}
+def eval_summary(cases: list[dict], workers: int) -> bool:
+    """Each case is a conversation to fold. The summary must stay within the word limit, name what
+    was discussed (`mentions`, any case) and must not contain what was never said (`never`)."""
+    from app import summary
+
+    s = get_settings()
+    ok = 0
+    for case in cases:
+        turns = [(t["role"], t["text"]) for t in case["turns"]]
+        start = time.perf_counter()
+        try:
+            text = summary.summarize(turns) or ""
+        except Exception as e:  # noqa: BLE001
+            print(f"  ERROR {case['name']}: {type(e).__name__}: {e}")
+            continue
+        ms = (time.perf_counter() - start) * 1000
+        low = text.lower()
+        missing = [m for m in case.get("mentions", []) if m.lower() not in low]
+        invented = [n for n in case.get("never", []) if n.lower() in low]
+        words = len(text.split())
+        passed = not missing and not invented and 0 < words <= s.history_summary_max_words
+        ok += passed
+        print(f"  {'ok  ' if passed else 'MISS'} {case['name']}: {words} words in {ms:.0f} ms: {text!r}")
+        if missing or invented:
+            print(f"       missing {missing} invented {invented}")
+    print(f"summary: {ok}/{len(cases)} right")
+    return ok == len(cases)
+
+
+GROUPS = {"end_of_turn": eval_end_of_turn, "summary": eval_summary}
 
 
 def main() -> int:

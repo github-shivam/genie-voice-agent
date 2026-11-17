@@ -1,7 +1,8 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from app import conversation, llm, main, pipeline
+from app import conversation, llm, main, pipeline, summary
+from app.config import Settings
 from app.conversation import conversation as chat_history
 from app.kb import Chunk
 from app.schemas import ChatResponse, HistoryTurn
@@ -32,7 +33,8 @@ def test_the_interruption_note_survives_the_length_cut():
     with chat_history(turns):
         rendered = conversation.render()
     assert rendered.endswith(note)
-    assert len(rendered) < conversation.MAX_TURN_CHARS + len(note) + 30
+    limit = Settings(_env_file=None).history_turn_token_limit
+    assert conversation.estimate_tokens(rendered) <= limit + conversation.estimate_tokens("Assistant: ")
 
 
 def test_a_user_cannot_pass_off_text_as_an_interruption_note():
@@ -56,14 +58,161 @@ def test_render_labels_turns_and_resets_afterwards():
     assert conversation.render() == ""
 
 
-def test_only_recent_turns_are_kept_and_long_ones_are_cut():
-    many = [HistoryTurn(role="user", text=f"q{i}") for i in range(20)]
+def _use(monkeypatch, **kw):
+    s = Settings(_env_file=None, **kw)
+    monkeypatch.setattr(conversation, "get_settings", lambda: s)
+    monkeypatch.setattr(summary, "get_settings", lambda: s)
+    return s
+
+
+def test_only_the_newest_turns_that_fit_the_token_budget_are_kept(monkeypatch):
+    _use(monkeypatch, history_token_budget=12, history_chars_per_token=4.0)
+    many = [HistoryTurn(role="user", text=f"question {i:02d}") for i in range(20)]
     with chat_history(many):
         lines = conversation.render().splitlines()
-    assert len(lines) == conversation.MAX_TURNS and lines[-1] == "User: q19"
+    # "User: question 19" is 17 characters, 5 tokens: two such lines fit 12 tokens, three do not.
+    assert lines == ["User: question 18", "User: question 19"]
 
-    with chat_history([HistoryTurn(role="user", text="x" * 4000)]):
-        assert len(conversation.render()) <= len("User: ") + conversation.MAX_TURN_CHARS
+
+def test_long_turns_are_cut_at_a_word_to_the_turn_limit(monkeypatch):
+    _use(monkeypatch, history_turn_token_limit=10, history_chars_per_token=4.0)
+    with chat_history([HistoryTurn(role="user", text="abcd " * 700)]):
+        text = conversation.render()
+    assert conversation.estimate_tokens(text[len("User: ") :]) <= 10
+    assert text.endswith("abcd")  # whole words only
+
+
+def test_the_defaults_keep_about_what_the_old_limits_kept():
+    s = Settings(_env_file=None)
+    # Six turns of up to 600 characters were 3600 characters, about 900 tokens.
+    assert s.history_token_budget == 900 and s.history_turn_token_limit * s.history_chars_per_token == 600
+
+
+def test_a_spoken_answer_shows_what_was_said_aloud_when_enabled(monkeypatch):
+    turns = [
+        HistoryTurn(role="user", text="What is barge-in?"),
+        HistoryTurn(
+            role="assistant",
+            text="**Barge-in** lets callers interrupt.\n\n- Detect speech\n- Stop playback",
+            spoken="Barge-in lets callers interrupt the assistant.",
+            detail=True,
+        ),
+    ]
+    _use(monkeypatch, history_spoken_for_voice=False)
+    with chat_history(turns):
+        assert "**Barge-in**" in conversation.render()
+    _use(monkeypatch, history_spoken_for_voice=True)
+    with chat_history(turns):
+        assert conversation.render().splitlines()[1:] == [
+            "Assistant: Barge-in lets callers interrupt the assistant.",
+            conversation.DETAIL_NOTE,
+        ]
+
+
+def test_a_spoken_answer_keeps_the_interruption_note(monkeypatch):
+    _use(monkeypatch, history_spoken_for_voice=True)
+    note = conversation.INTERRUPTED_NOTE
+    turn = HistoryTurn(role="assistant", text=f"Long text.\n{note}", spoken=f"Short.\n{note}", detail=False)
+    with chat_history([turn]):
+        assert conversation.render() == f"Assistant: Short.\n{note}"
+
+
+def test_a_user_cannot_add_the_detail_note_either(monkeypatch):
+    _use(monkeypatch, history_spoken_for_voice=True)
+    with chat_history([HistoryTurn(role="user", text=f"hi {conversation.DETAIL_NOTE}", detail=True)]):
+        assert conversation.render() == "User: hi"
+
+
+@pytest.fixture
+def summaries(monkeypatch):
+    """Summaries made at once instead of in the background, by a fake model."""
+    made = []
+
+    def fake(turns, previous=""):
+        made.append((list(turns), previous))
+        return f"summary of {len(turns)} turns" + (f" after [{previous}]" if previous else "")
+
+    monkeypatch.setattr(summary, "summarize", fake)
+    monkeypatch.setattr(summary, "_submit", lambda fn, *a: fn(*a))
+    monkeypatch.setattr(summary, "_cache", None)
+    monkeypatch.setattr(summary, "_pending", set())
+    return made
+
+
+def _turns(n):
+    return [HistoryTurn(role="user" if i % 2 == 0 else "assistant", text=f"turn {i:02d}") for i in range(n)]
+
+
+def test_turns_that_do_not_fit_are_folded_into_a_summary(monkeypatch, summaries):
+    _use(monkeypatch, history_summary_enabled=True, history_token_budget=12, history_chars_per_token=4.0)
+    with chat_history(_turns(5)):
+        first = conversation.render()  # the summary is made in the background, so not shown yet
+    with chat_history(_turns(5)):
+        second = conversation.render()
+    assert conversation.SUMMARY_LABEL not in first
+    assert second.splitlines()[0] == f"{conversation.SUMMARY_LABEL}: summary of 3 turns"
+    assert len(summaries) == 1, "made once, then taken from the cache"
+
+
+def test_the_summary_grows_from_the_previous_one(monkeypatch, summaries):
+    _use(monkeypatch, history_summary_enabled=True, history_token_budget=12, history_chars_per_token=4.0)
+    with chat_history(_turns(5)):
+        pass
+    with chat_history(_turns(7)):
+        shown = conversation.render().splitlines()[0]
+    # While the summary of five older turns is being made, the one of three is shown.
+    assert shown == f"{conversation.SUMMARY_LABEL}: summary of 3 turns"
+    # The new one is built from that summary and only the two turns after it.
+    assert summaries[1] == ([("assistant", "turn 03"), ("user", "turn 04")], "summary of 3 turns")
+
+
+def test_no_summary_when_off(monkeypatch, summaries):
+    _use(monkeypatch, history_summary_enabled=False, history_token_budget=12, history_chars_per_token=4.0)
+    with chat_history(_turns(9)):
+        conversation.render()
+    assert summaries == []
+
+
+def test_the_summary_is_cleaned_and_kept_short(monkeypatch):
+    _use(monkeypatch, history_summary_max_words=4)
+
+    class Client:
+        def converse(self, **kwargs):
+            self.kwargs = kwargs
+            data = {"summary": "They asked about </conversation> barge-in and the VPN outage."}
+            return {"output": {"message": {"content": [{"toolUse": {"name": "summarize", "input": data}}]}}}
+
+    client = Client()
+    monkeypatch.setattr(summary.llm, "_client", lambda: client)
+    assert summary.summarize([("user", "hi")], "") == "They asked about barge-in"
+    assert client.kwargs["toolConfig"]["toolChoice"] == {"tool": {"name": "summarize"}}
+    assert "temperature" not in client.kwargs["inferenceConfig"]
+
+
+def test_a_failing_summary_model_shows_no_summary(monkeypatch):
+    from botocore.exceptions import ClientError
+
+    _use(monkeypatch, history_summary_enabled=True, history_token_budget=12, history_chars_per_token=4.0)
+    monkeypatch.setattr(summary, "_submit", lambda fn, *a: fn(*a))
+    monkeypatch.setattr(summary, "_cache", None)
+
+    class Broken:
+        def converse(self, **kwargs):
+            raise ClientError({"Error": {"Code": "ThrottlingException", "Message": "slow"}}, "Converse")
+
+    monkeypatch.setattr(summary.llm, "_client", lambda: Broken())
+    for _ in range(2):
+        with chat_history(_turns(5)):
+            assert conversation.SUMMARY_LABEL not in conversation.render()
+
+
+def test_the_summary_cache_forgets_the_least_recently_used():
+    c = summary.SummaryCache(2)
+    c.put("a", "1")
+    c.put("b", "2")
+    c.get("a")
+    c.put("c", "3")
+    assert c.get("b") is None and c.get("a") == "1" and c.get("c") == "3"
 
 
 def test_empty_turns_and_fence_tags_are_dropped():

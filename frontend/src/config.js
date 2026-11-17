@@ -23,5 +23,11 @@ export const CONTINUATION_WINDOW_MS = number("VITE_VOICE_CONTINUATION_WINDOW_MS"
 // more speech is added to the last one. 0 = ignore it, as before.
 export const VOICE_QUEUE_SIZE = number("VITE_VOICE_QUEUE_SIZE", 1);
 
+// How many recent turns are sent with each question. The backend decides how much of them the
+// models see (its HISTORY_TOKEN_BUDGET), so this only needs to be enough; the backend accepts 40.
+export const HISTORY_SEND_TURNS = number("VITE_HISTORY_SEND_TURNS", 20);
+// Each turn's text is sent up to this many characters, the most the backend accepts.
+export const HISTORY_SEND_MAX_CHARS = number("VITE_HISTORY_SEND_MAX_CHARS", 4000);
+
 // The caption shown while such a question waits its turn.
 export const VOICE_QUEUED_CAPTION = text("VITE_VOICE_QUEUED_CAPTION", "Got it, I'll answer that next.");

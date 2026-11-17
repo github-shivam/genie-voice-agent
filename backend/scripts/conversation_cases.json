@@ -20,5 +20,31 @@
     {"partial": "Which teams are", "complete": false, "history": "incident_payments"},
     {"partial": "and also", "complete": false, "history": "kb_stt"},
     {"partial": "Tell me about barge-in and", "complete": false}
+  ],
+  "summary": [
+    {
+      "name": "incidents then kb",
+      "turns": [
+        {"role": "user", "text": "Which P1s are active?"},
+        {"role": "assistant", "text": "There are three active P1 incidents: Payments API returning 503 errors; Global VPN outage; Order sync to warehouse failing. Which one do you want an update on?"},
+        {"role": "user", "text": "the VPN one"},
+        {"role": "assistant", "text": "This incident is blocked by the Identity-Team, who must re-sync the RADIUS trust store before the new certificate can be deployed to Region 2."},
+        {"role": "user", "text": "ok and what is barge-in?"},
+        {"role": "assistant", "text": "Barge-in lets callers interrupt the assistant while it is speaking."}
+      ],
+      "mentions": ["VPN", "barge-in"],
+      "never": ["resolved", "Payments-L2"]
+    },
+    {
+      "name": "kb only",
+      "turns": [
+        {"role": "user", "text": "How do I reduce latency in a voice bot?"},
+        {"role": "assistant", "text": "Stream every stage, tune end-of-speech detection and keep prompts short."},
+        {"role": "user", "text": "what about word error rate"},
+        {"role": "assistant", "text": "Word error rate measures how many words speech recognition gets wrong."}
+      ],
+      "mentions": ["latency", "word error rate"],
+      "never": ["incident"]
+    }
   ]
 }

@@ -8,6 +8,10 @@ REQUEST_ID = r"^[A-Za-z0-9-]{8,64}$"
 class HistoryTurn(BaseModel):
     role: Literal["user", "assistant"]
     text: str = Field(max_length=4000)
+    # For an answer spoken in voice mode: what was said aloud, and whether a longer written
+    # answer was shown as well. The backend decides which the models see (conversation.py).
+    spoken: str | None = Field(default=None, max_length=4000)
+    detail: bool = False
 
 
 class ChatRequest(BaseModel):
@@ -17,7 +21,7 @@ class ChatRequest(BaseModel):
     # Incident discussed in the previous answer, so follow-ups need not repeat its number.
     incident_context: str | None = Field(default=None, pattern=r"^INC\d{7}$")
     # Earlier turns, oldest first, so follow-ups such as "tell me more" make sense. The
-    # backend keeps only the most recent few (see conversation.py).
+    # backend keeps the newest that fit its token budget (see conversation.py).
     history: list[HistoryTurn] = Field(default_factory=list, max_length=40)
     # A spoken conversation: the talking agent may acknowledge the question, handle small talk
     # and narrate long waits (only on /api/chat/stream).
