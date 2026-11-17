@@ -146,9 +146,9 @@ RY0, RH, RG = 486, 52, 10
 ry = lambda i: RY0 + i * (RH + RG)
 RXX, RWW = CPX + 16, CPW - 32
 row(RXX, ry(0), RWW, RH, "talker.py", "acknowledges at once, small talk, \"still working\" lines", "TALKER, voice only (never states a fact)", PURPLE_SOFT, PURPLE_LINE)
-row(RXX, ry(1), RWW, RH, "intent.py", "route: incident number, P1 list, or knowledge base", "WORKER  1 route", BLUE_SOFT, BLUE_SOFT_LINE)
-row(RXX, ry(2), RWW, RH, "kb.py", "retrieve passages (speculative, while routing)", "WORKER  2a knowledge base", BLUE_SOFT, BLUE_SOFT_LINE)
-row(RXX, ry(3), RWW, RH, "incident_sources.py, incidents.py", "the incident record and its latest notes", "WORKER  2b incident", BLUE_SOFT, BLUE_SOFT_LINE)
+row(RXX, ry(1), RWW, RH, "agent.py", "picks tools, reads results, decides the next step", "WORKER  1 agent", BLUE_SOFT, BLUE_SOFT_LINE)
+row(RXX, ry(2), RWW, RH, "kb.py", "retrieve passages (speculative, while it decides)", "WORKER  2a knowledge base", BLUE_SOFT, BLUE_SOFT_LINE)
+row(RXX, ry(3), RWW, RH, "incident_sources.py, actions.py", "incident records; changes after you confirm", "WORKER  2b incident", BLUE_SOFT, BLUE_SOFT_LINE)
 row(RXX, ry(4), RWW, RH, "llm.py, voice_limit.py", "answer streamed: found, spoken, then the full text", "WORKER  3 answer", BLUE_SOFT, BLUE_SOFT_LINE)
 # worker order, down the left edge of its rows
 arrow(f"M{CPX + 8} {ry(1) + 8}V{ry(4) + RH - 8}", both=False, sw=1.2)
@@ -167,7 +167,7 @@ for i, (t, s) in enumerate([("conversation.py", "history for follow-ups"),
 arrow(f"M{RX + RW + 2} {cy(CHAT_Y)}H{CPX - 2}", color=BLUE)
 
 # --- AWS / incident data (aligned with the rows) ----------------------------------------------
-box(EX, ry(0), EW, RH * 2 + RG, "Bedrock Haiku", "routing and the talker's acknowledgements")
+box(EX, ry(0), EW, RH * 2 + RG, "Bedrock Haiku", "the agent and the talker's acknowledgements")
 box(EX, ry(2), EW, RH, "Bedrock Knowledge Base", "retrieve passages")
 box(EX, ry(3), EW, RH, "Incident data", "DynamoDB tables, or ServiceNow")
 box(EX, ry(4), EW, RH, "Bedrock answer model", "converse_stream, forced tool call")

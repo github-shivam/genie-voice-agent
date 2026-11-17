@@ -12,8 +12,8 @@ from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Uploa
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 
+from . import actions, llm, personalize, talker, turn, users
 from . import elevenlabs_client as eleven
-from . import llm, personalize, talker, turn, users
 from .admin import router as admin_router
 from .auth import current_user
 from .auth import router as auth_router
@@ -62,6 +62,7 @@ app.add_middleware(
     expose_headers=[SPOKEN_TEXT_HEADER],  # a cross-origin page may read what was really spoken
 )
 
+app.include_router(actions.router)
 app.include_router(admin_router)
 app.include_router(auth_router)
 app.include_router(quota_router)
@@ -158,7 +159,7 @@ _chat_pool = ThreadPoolExecutor(max_workers=get_settings().chat_workers, thread_
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat(req: ChatRequest, user=Depends(chat_guard)):
     def work() -> ChatResponse:
-        with conversation(req.history), personalize.use(_address(req, user)):
+        with conversation(req.history), personalize.use(_address(req, user)), actions.acting_as(user):
             return run_chat(req.message, req.incident_context)  # already stripped (ChatRequest)
 
     try:
@@ -232,9 +233,9 @@ async def chat_stream(req: ChatRequest, request: Request, user=Depends(chat_guar
     def work():
         talker_thread = None
         try:
-            with conversation(req.history), personalize.use(address), llm.listening(
-                listener, sentences=sentences
-            ), turn.cancellable(state.cancelled.is_set):
+            with conversation(req.history), personalize.use(address), actions.acting_as(
+                user
+            ), llm.listening(listener, sentences=sentences), turn.cancellable(state.cancelled.is_set):
                 if agent:
                     # The talker needs the conversation history, which lives in this context.
                     talker_thread = threading.Thread(

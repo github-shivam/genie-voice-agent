@@ -3,8 +3,10 @@ import copy
 import pytest
 from botocore.exceptions import ClientError
 
-from app import pipeline
+from app import agent, pipeline
 from app.config import Settings
+
+from .helpers import ScriptedAgent
 
 REAL_SPECULATE = pipeline._speculate
 
@@ -13,6 +15,25 @@ REAL_SPECULATE = pipeline._speculate
 def _no_speculative_retrieval(monkeypatch):
     """Tests count and fake KB searches, so the extra speculative one is off unless asked for."""
     monkeypatch.setattr(pipeline, "_speculate", lambda question: None)
+
+
+@pytest.fixture(autouse=True)
+def _agent_must_be_scripted(monkeypatch):
+    """No test reaches the real agent model: a test that asks a question scripts its steps."""
+    monkeypatch.setattr(agent, "_client", lambda: ScriptedAgent([]))
+
+
+@pytest.fixture
+def agent_script(monkeypatch):
+    """`agent_script(step, step, ...)` makes the agent model take these steps (see ScriptedAgent)
+    and returns the fake, which keeps every request."""
+
+    def use(*steps):
+        fake = ScriptedAgent(steps)
+        monkeypatch.setattr(agent, "_client", lambda: fake)
+        return fake
+
+    return use
 
 
 @pytest.fixture(autouse=True)
@@ -76,7 +97,7 @@ def accounts(monkeypatch, tmp_path):
 def speculation(monkeypatch):
     """Turn speculative retrieval back on, as the tests for it need."""
     monkeypatch.setattr(pipeline, "_speculate", REAL_SPECULATE)
-    s = Settings(_env_file=None, speculative_retrieval=True, intent_model_id="m", kb_id="kb")
+    s = Settings(_env_file=None, speculative_retrieval=True, agent_model_id="m", kb_id="kb")
     monkeypatch.setattr(pipeline, "get_settings", lambda: s)
     return s
 

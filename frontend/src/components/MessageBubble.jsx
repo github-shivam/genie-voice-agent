@@ -1,4 +1,5 @@
 import ReactMarkdown from "react-markdown";
+import ActionCard from "./ActionCard.jsx";
 
 const STATE_CLASS = {
   Resolved: "ok",
@@ -40,7 +41,15 @@ function IncidentCard({ incident: i }) {
   );
 }
 
-export default function MessageBubble({ message: m, playing, onPlay, onStop }) {
+export default function MessageBubble({
+  message: m,
+  playing,
+  onPlay,
+  onStop,
+  actionStatus,
+  onConfirmAction,
+  onCancelAction,
+}) {
   if (m.role === "user") return <div className="bubble user">{m.text}</div>;
   if (m.role === "error") return <div className="bubble error">{m.text}</div>;
 
@@ -48,6 +57,14 @@ export default function MessageBubble({ message: m, playing, onPlay, onStop }) {
     <div className="bubble assistant">
       {m.incident && <IncidentCard incident={m.incident} />}
       <ReactMarkdown>{m.text}</ReactMarkdown>
+      {m.pendingAction && (
+        <ActionCard
+          action={m.pendingAction}
+          status={actionStatus}
+          onConfirm={onConfirmAction}
+          onCancel={onCancelAction}
+        />
+      )}
 
       <div className="actions">
         <button type="button" onClick={playing ? onStop : onPlay}>

@@ -4,7 +4,7 @@ import threading
 import pytest
 from fastapi.testclient import TestClient
 
-from app import intent, llm, main, personalize, pipeline, talker, turn
+from app import agent, llm, main, personalize, pipeline, talker, turn
 from app.kb import Chunk
 from app.personalize import Address
 from app.prompts import CHAT_REPLIES
@@ -175,18 +175,28 @@ def named():
 
 def test_not_found_apologises_by_name_in_the_text_and_the_speech(named, monkeypatch):
     monkeypatch.setattr(pipeline.kb, "retrieve", lambda q: [])
-    monkeypatch.setattr(pipeline, "classify_intent", lambda q, c=None: None)
+    with named():
+        res = pipeline.answer_from_kb("Who won the World Cup?")
+    assert res.answer == "Sorry, Shivam. I couldn't find that in the knowledge base."
+    assert res.spoken == res.answer
+
+
+def test_the_agents_not_found_reply_is_apologised_for_by_name(named, monkeypatch, agent_script):
+    monkeypatch.setattr(pipeline.kb, "retrieve", lambda q: [])
+    agent_script(
+        ("search_knowledge_base", {"query": "Who won the World Cup?"}),
+        ("respond", {"reason": "not_found", "answer": "That isn't in my sources.", "spoken": "That isn't in my sources."}),
+    )
     with named():
         res = pipeline.run_chat("Who won the World Cup?")
-    assert res.answer == "Sorry, Shivam. I couldn't find that in the knowledge base."
+    assert res.answer == "Sorry, Shivam. That isn't in my sources."
     assert res.spoken == res.answer
 
 
 def test_not_found_is_unchanged_right_after_the_name_was_used(named, monkeypatch):
     monkeypatch.setattr(pipeline.kb, "retrieve", lambda q: [])
-    monkeypatch.setattr(pipeline, "classify_intent", lambda q, c=None: None)
     with named(since_name=1):
-        res = pipeline.run_chat("Who won the World Cup?")
+        res = pipeline.answer_from_kb("Who won the World Cup?")
     assert res.answer == "I couldn't find that in the knowledge base."
 
 
@@ -214,17 +224,17 @@ def _inc(number, title):
 def test_unknown_incident_apologises_in_both_texts_with_one_name(named, monkeypatch):
     monkeypatch.setattr(pipeline, "get_source", lambda: _Source([]))
     with named():
-        res = pipeline.run_chat("latest on INC0099999")
+        res = pipeline.run_incident_chat("latest on INC0099999", "INC0099999")
     assert res.answer.startswith("Sorry, Shivam. I couldn't find incident INC0099999")
     assert res.spoken.startswith("Sorry, Shivam. I couldn't find that incident")
     assert (res.answer + res.spoken).count("Shivam") == 2  # once per text, never doubled
 
 
-def test_the_which_one_question_is_spoken_with_the_name_but_shown_without(named, monkeypatch):
+def test_the_which_one_question_is_spoken_with_the_name_but_shown_without(named, monkeypatch, agent_script):
     monkeypatch.setattr(
         pipeline, "get_source", lambda: _Source([_inc("INC0010002", "Payments API"), _inc("INC0010003", "Order sync")])
     )
-    monkeypatch.setattr(pipeline, "classify_intent", lambda q, c=None: intent.Intent("p1_list"))
+    agent_script(("list_active_p1s", {}))
     with named():
         res = pipeline.run_chat("what P1 incidents are active?")
     assert res.spoken.endswith("update on, Shivam?")
@@ -234,37 +244,40 @@ def test_the_which_one_question_is_spoken_with_the_name_but_shown_without(named,
 
 
 class _Bedrock:
-    """Records every request the models receive, and answers each tool call."""
+    """Records every request the models receive, and answers each tool call. The agent always
+    searches the knowledge base for the question."""
 
     def __init__(self):
         self.requests = []
 
     def converse(self, **kwargs):
         self.requests.append(kwargs)
-        tool = kwargs["toolConfig"]["toolChoice"]["tool"]["name"]
+        choice = kwargs["toolConfig"]["toolChoice"]
+        tool = choice["tool"]["name"] if "tool" in choice else "search_knowledge_base"
         data = {
-            "route_question": {"kind": "knowledge"},
+            "search_knowledge_base": {"query": "How does speech to text work?"},
             "submit_answer": {"found": True, "answer": "Detailed.", "spoken": "Short."},
             "submit_incident_update": {"answer": "Detailed.", "spoken": "Short."},
         }[tool]
-        return {"output": {"message": {"content": [{"toolUse": {"name": tool, "input": data}}]}}}
+        block = {"toolUse": {"toolUseId": "t1", "name": tool, "input": data}}
+        return {"output": {"message": {"content": [block]}}}
 
 
 def test_the_name_never_reaches_the_models_that_write_answers(named, monkeypatch):
     bedrock = _Bedrock()
-    for module in (llm, intent):
+    for module in (llm, agent):
         monkeypatch.setattr(module, "_client", lambda: bedrock)
     monkeypatch.setattr(pipeline.kb, "retrieve", lambda q: [Chunk("passage", 0.9, "s3://b/a.pdf")])
     with named():
         res = pipeline.run_chat("How does speech to text work?")
     assert res.grounded is True and (res.answer, res.spoken) == ("Detailed.", "Short.")
-    assert len(bedrock.requests) == 2  # the routing call and the answer call
+    assert len(bedrock.requests) == 2  # the agent's call and the answer call
     assert "Shivam" not in json.dumps(bedrock.requests)
 
 
 def test_informational_answers_are_never_addressed_by_name(named, monkeypatch):
     bedrock = _Bedrock()
-    for module in (llm, intent):
+    for module in (llm, agent):
         monkeypatch.setattr(module, "_client", lambda: bedrock)
     monkeypatch.setattr(pipeline.kb, "retrieve", lambda q: [Chunk("passage", 0.9, "s3://b/a.pdf")])
     for _ in range(10):

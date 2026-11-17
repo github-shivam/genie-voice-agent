@@ -151,6 +151,21 @@ export async function chatStream(
   return final;
 }
 
+// The Confirm and Cancel buttons of a change Genie proposed (backend/app/actions.py). Confirming
+// writes exactly the change shown and resolves with Genie's report of it (the shape of
+// /api/chat's response). Both reject with `status` 404 once the change has expired or was handled.
+export async function confirmAction(id) {
+  const res = await fetch(`/api/actions/${encodeURIComponent(id)}/confirm`, { method: "POST" });
+  if (!res.ok) throw await failure(res, "Could not make the change");
+  return res.json();
+}
+
+export async function cancelAction(id) {
+  const res = await fetch(`/api/actions/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+  if (!res.ok) throw await failure(res, "Could not cancel the change");
+  return res.json();
+}
+
 // Local incident editor (backend/app/admin.py). Writes straight to the DynamoDB tables.
 async function admin(path, fallback, method = "GET", body) {
   const res = await fetch(`/api/admin${path}`, {

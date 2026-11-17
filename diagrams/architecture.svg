@@ -103,17 +103,17 @@
 <text x="970" y="507" font-size="10" font-weight="600" fill="#5E5E58" text-anchor="end">TALKER, voice only (never states a fact)</text>
 <text x="596" y="526" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">acknowledges at once, small talk, &quot;still working&quot; lines</text>
 <rect x="582" y="548" width="400" height="52" rx="8" fill="#F1F5FD" stroke="#9DB6E8" stroke-width="1.5"/>
-<text x="596" y="569" font-size="13.5" font-weight="600" fill="#1F1F1D" text-anchor="start">intent.py</text>
-<text x="970" y="569" font-size="10" font-weight="600" fill="#5E5E58" text-anchor="end">WORKER  1 route</text>
-<text x="596" y="588" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">route: incident number, P1 list, or knowledge base</text>
+<text x="596" y="569" font-size="13.5" font-weight="600" fill="#1F1F1D" text-anchor="start">agent.py</text>
+<text x="970" y="569" font-size="10" font-weight="600" fill="#5E5E58" text-anchor="end">WORKER  1 agent</text>
+<text x="596" y="588" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">picks tools, reads results, decides the next step</text>
 <rect x="582" y="610" width="400" height="52" rx="8" fill="#F1F5FD" stroke="#9DB6E8" stroke-width="1.5"/>
 <text x="596" y="631" font-size="13.5" font-weight="600" fill="#1F1F1D" text-anchor="start">kb.py</text>
 <text x="970" y="631" font-size="10" font-weight="600" fill="#5E5E58" text-anchor="end">WORKER  2a knowledge base</text>
-<text x="596" y="650" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">retrieve passages (speculative, while routing)</text>
+<text x="596" y="650" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">retrieve passages (speculative, while it decides)</text>
 <rect x="582" y="672" width="400" height="52" rx="8" fill="#F1F5FD" stroke="#9DB6E8" stroke-width="1.5"/>
-<text x="596" y="693" font-size="13.5" font-weight="600" fill="#1F1F1D" text-anchor="start">incident_sources.py, incidents.py</text>
+<text x="596" y="693" font-size="13.5" font-weight="600" fill="#1F1F1D" text-anchor="start">incident_sources.py, actions.py</text>
 <text x="970" y="693" font-size="10" font-weight="600" fill="#5E5E58" text-anchor="end">WORKER  2b incident</text>
-<text x="596" y="712" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">the incident record and its latest notes</text>
+<text x="596" y="712" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">incident records; changes after you confirm</text>
 <rect x="582" y="734" width="400" height="52" rx="8" fill="#F1F5FD" stroke="#9DB6E8" stroke-width="1.5"/>
 <text x="596" y="755" font-size="13.5" font-weight="600" fill="#1F1F1D" text-anchor="start">llm.py, voice_limit.py</text>
 <text x="970" y="755" font-size="10" font-weight="600" fill="#5E5E58" text-anchor="end">WORKER  3 answer</text>
@@ -131,7 +131,7 @@
 <path d="M532 629.0H564" fill="none" stroke="#2F6FDB" stroke-width="1.5" marker-start="url(#b)" marker-end="url(#b)"/>
 <rect x="1070" y="486" width="290" height="114" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
 <text x="1215.0" y="540.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Bedrock Haiku</text>
-<text x="1215.0" y="558.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">routing and the talker&#x27;s acknowledgements</text>
+<text x="1215.0" y="558.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">the agent and the talker&#x27;s acknowledgements</text>
 <rect x="1070" y="610" width="290" height="52" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
 <text x="1215.0" y="633.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Bedrock Knowledge Base</text>
 <text x="1215.0" y="651.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">retrieve passages</text>

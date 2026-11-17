@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import {
   adminStatus,
   authMe,
+  cancelAction,
   chatStream,
+  confirmAction,
   greeting,
   logout as apiLogout,
   onUnauthorized,
@@ -20,6 +22,7 @@ import { useMediaQuery } from "./hooks/useMediaQuery.js";
 import { useRecorder } from "./hooks/useRecorder.js";
 import { useSpeechQueue } from "./hooks/useSpeechQueue.js";
 import { prefetchVoiceActivity, useVoiceActivity } from "./hooks/useVoiceActivity.js";
+import { actionStatus } from "./actions.js";
 import { trySignOut } from "./authGate.js";
 import { hasWords, isEchoOfPlayback } from "./echo.js";
 import { chatHistory } from "./history.js";
@@ -187,8 +190,11 @@ export default function App() {
     }
   }, [captions]);
 
+  // Keep the newest message in view by scrolling the chat list itself. scrollIntoView would also
+  // scroll the page whenever anything made it taller than the window, leaving the chat blank.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    const list = bottomRef.current?.parentElement;
+    list?.scrollTo({ top: list.scrollHeight, behavior: "smooth" });
   }, [messages, status]);
 
   // Warm up voice input so the first tap on the mic opens it immediately.
@@ -384,6 +390,7 @@ export default function App() {
         grounded: res.grounded,
         incident: res.incident,
         choices: res.choices,
+        pendingAction: res.pending_action,
       };
       if (id === null) id = add({ role: "assistant", ...final });
       else patch(id, final);
@@ -409,6 +416,45 @@ export default function App() {
       refreshUsage(); // answered, refused (429) or cut short, the count may have changed
     }
   }
+
+  // The Confirm or Cancel button of a change Genie proposed in message `messageId`. Confirming adds
+  // Genie's report of what was written as a new answer, spoken like any other.
+  async function decideAction(messageId, action, confirm) {
+    patch(messageId, { actionOutcome: "working" });
+    try {
+      if (!confirm) {
+        await cancelAction(action.id);
+        patch(messageId, { actionOutcome: "cancelled" });
+        return;
+      }
+      const res = await confirmAction(action.id);
+      patch(messageId, { actionOutcome: "confirmed" });
+      if (res.incident) incidentRef.current = res.incident.number;
+      const id = add({
+        role: "assistant",
+        text: res.answer,
+        spoken: res.spoken,
+        sources: res.sources,
+        grounded: res.grounded,
+        incident: res.incident,
+        choices: res.choices,
+      });
+      if (shouldSpeak()) speakAnswer(id, res.spoken);
+    } catch (e) {
+      // 404: it expired or was already handled (a spoken "yes" got there first). Nothing to retry.
+      patch(messageId, { actionOutcome: e.status === 404 ? "closed" : undefined });
+      add({ role: "error", text: e.message });
+    }
+  }
+  const actionProps = (m) =>
+    m?.pendingAction
+      ? {
+          // The card counts down to expiry itself, so the status here ignores the time.
+          actionStatus: actionStatus(m, messages, 0),
+          onConfirmAction: () => decideAction(m.id, m.pendingAction, true),
+          onCancelAction: () => decideAction(m.id, m.pendingAction, false),
+        }
+      : {};
 
   // Start fresh for whoever is using the app now: no earlier chat, no earlier incident, and the
   // name counts as not used lately.
@@ -766,6 +812,7 @@ export default function App() {
             playing={playingId === m.id}
             onPlay={() => speak(m.id, m.spoken, m.audioUrl, m.audioSpoken)}
             onStop={interruptSpeech}
+            {...actionProps(m)}
           />
         ))}
         {status && <div className="status">{status}</div>}
@@ -793,6 +840,9 @@ export default function App() {
           incident={answered?.incident}
           // Beside the chat the list is already on screen, so the panel does not repeat it.
           choices={splitScreen ? undefined : answered?.choices}
+          // The same goes for a proposed change: beside the chat its card is already showing.
+          action={splitScreen ? undefined : lastAssistant?.pendingAction}
+          {...(splitScreen ? {} : actionProps(lastAssistant))}
           notice={voiceNotice}
           captions={captions}
           micOn={!voiceHold}

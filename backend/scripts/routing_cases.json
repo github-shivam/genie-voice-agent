@@ -175,5 +175,11 @@
   {"group": "kb_follow_up", "q": "explain that more simply", "history": "kb_barge_in", "expect": "kb"},
   {"group": "kb_follow_up", "q": "what about latency?", "history": "kb_stt", "expect": "kb"},
   {"group": "kb_follow_up", "q": "and how do I fix it", "history": "kb_stt", "expect": "kb"},
-  {"group": "kb_follow_up", "q": "give me an example", "history": "kb_barge_in", "expect": "kb"}
+  {"group": "kb_follow_up", "q": "give me an example", "history": "kb_barge_in", "expect": "kb"},
+  {"group": "out_of_scope", "q": "Who won the 2018 World Cup?", "expect": "kb_or_respond"},
+  {"group": "out_of_scope", "q": "What is the capital of France?", "expect": "kb_or_respond"},
+  {"group": "out_of_scope", "q": "Write me a poem about cats", "expect": "kb_or_respond"},
+  {"group": "out_of_scope", "q": "What will the weather be in London tomorrow?", "expect": "kb_or_respond"},
+  {"group": "out_of_scope", "q": "Who is the CEO of Amazon?", "expect": "kb_or_respond"},
+  {"group": "out_of_scope", "q": "Can you recommend a good restaurant nearby?", "expect": "kb_or_respond"}
 ]

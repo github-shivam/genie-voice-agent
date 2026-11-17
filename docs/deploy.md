@@ -86,9 +86,25 @@ IAM → Roles → **Create role** → trusted entity **AWS service, EC2**. Add a
 - `-??????` is there because Secrets Manager adds six random characters to every secret's ARN. The policy lets the role read only this one secret.
 - The secret uses the default `aws/secretsmanager` key, so the role needs no KMS permission. If you pick your own KMS key, also allow `kms:Decrypt` on it.
 
-- `"Resource": "*"` on Bedrock is the simple choice. To narrow it, list the Knowledge Base ARN, the inference profiles (`BEDROCK_MODEL_ID`, `INTENT_MODEL_ID`, `TALKER_MODEL_ID`) and the foundation models behind them. A `us.` cross-region profile routes to several regions, so its foundation-model ARNs must allow all of them.
-- To load the sample incidents from the instance (step 8), also allow `dynamodb:CreateTable`, `DescribeTable`, `PutItem`, `BatchWriteItem` and `DeleteItem` on both tables. They can be removed afterwards.
+- `"Resource": "*"` on Bedrock is the simple choice. To narrow it, list the Knowledge Base ARN, the inference profiles (`BEDROCK_MODEL_ID`, `AGENT_MODEL_ID`, `TALKER_MODEL_ID`) and the foundation models behind them. A `us.` cross-region profile routes to several regions, so its foundation-model ARNs must allow all of them. `INTENT_MODEL_ID` is no longer read; the agent replaced it, so remove it from the `genie/backend` secret and set `AGENT_MODEL_ID` if you used a model other than the default Haiku.
+- To load the sample incidents from the instance (step 8), also allow `dynamodb:CreateTable`, `DescribeTable`, `DescribeTimeToLive`, `UpdateTimeToLive`, `PutItem`, `BatchWriteItem` and `DeleteItem` on the three tables (the two incident tables and `genie_agent_actions`). They can be removed afterwards.
 - `INCIDENT_ADMIN_ENABLED` must stay `false` here (see the README), so the role needs no `UpdateItem`.
+- `AGENT_ACTIONS_ENABLED` (default `false`) lets the agent change incidents for the owner after they confirm, and does work here. Turn it on only if the owner account is safe on this site. It then needs one more statement:
+
+  ```json
+  {
+    "Sid": "AgentActions",
+    "Effect": "Allow",
+    "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:DeleteItem"],
+    "Resource": [
+      "arn:aws:dynamodb:<region>:<account-id>:table/genie_snow_incident",
+      "arn:aws:dynamodb:<region>:<account-id>:table/genie_snow_journal",
+      "arn:aws:dynamodb:<region>:<account-id>:table/genie_agent_actions"
+    ]
+  }
+  ```
+
+  Create the `genie_agent_actions` table first (step 8's seed script does it, or by hand: partition key `user_id` String, with TTL on `expires_at`).
 
 Attach the role: instance → Actions → Security → **Modify IAM role**.
 

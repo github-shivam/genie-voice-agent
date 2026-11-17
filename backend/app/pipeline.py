@@ -1,10 +1,16 @@
+"""The building blocks the agent's tools are made of: answering from the knowledge base, reporting
+on one incident, and listing incidents. Which of them a question needs is decided by the agent
+(agent.py), not here.
+
+The grounding rules live here and hold whatever the agent decides: with no relevant passages the
+answer model is never called, an answer the model marks as not found is never shown, and an
+incident answer is written from the incident's record only.
+"""
+
 import logging
-import re
 from concurrent.futures import Future, ThreadPoolExecutor
 
-from botocore.exceptions import BotoCoreError, ClientError
-
-from . import conversation, kb, llm, personalize, turn
+from . import kb, llm, personalize, turn
 from .config import get_settings
 from .incident_sources import RECENT_DAYS, get_source
 from .incidents import (
@@ -17,10 +23,7 @@ from .incidents import (
     raw_value,
     render,
 )
-from .intent import Intent
-from .intent import classify as classify_intent
 from .prompts import (
-    INCIDENT_NAME_NOT_FOUND_TEXT,
     INCIDENT_NOT_FOUND_SPOKEN,
     INCIDENT_NOT_FOUND_TEXT,
     INCIDENT_UNAVAILABLE_TEXT,
@@ -35,32 +38,9 @@ from .voice_limit import enforce_word_cap
 
 log = logging.getLogger("voice_ai_genie")
 
-_DIGIT_WORDS = {
-    "zero": "0", "oh": "0", "one": "1", "two": "2", "three": "3", "four": "4",
-    "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
-}  # fmt: skip
-_DIGIT_WORD_RE = re.compile(r"\b(" + "|".join(_DIGIT_WORDS) + r")\b")
-# Speech-to-text may write the prefix as "INC", "I N C" or "I.N.C.".
-_SPOKEN_INC_RE = re.compile(r"\bi[\s.]*n[\s.]*c\b")
-_INCIDENT_NUMBER_RE = re.compile(
-    r"(?:incident|inc)(?![a-z])[\s#:\-]*(?:number|no\.?)?[\s#:\-]*((?:\d[\s\-]*){5,7})(?!\d)"
-)
 MAX_LISTED = 4
 # How many incidents a filtered list ("resolved tickets", "P2s") shows on screen.
 MAX_FILTERED_LISTED = 10
-
-
-def _normalize(text: str) -> str:
-    text = _DIGIT_WORD_RE.sub(lambda m: _DIGIT_WORDS[m.group(1)], text.lower())
-    return _SPOKEN_INC_RE.sub("inc", text)
-
-
-def extract_incident_number(question: str) -> str | None:
-    """An incident number like INC0010002, typed or spoken, or None."""
-    m = _INCIDENT_NUMBER_RE.search(_normalize(question))
-    if not m:
-        return None
-    return "INC" + re.sub(r"\D", "", m.group(1)).zfill(7)
 
 
 def _not_found() -> ChatResponse:
@@ -93,16 +73,22 @@ def _choices(incidents: list[dict]) -> list[IncidentChoice]:
 
 
 def run_incident_chat(question: str, number: str) -> ChatResponse:
+    """Report on incident `number`, read fresh from the incident source."""
     turn.checkpoint()
     llm.notify("progress", "reading_incident")
-    source = get_source()
-    incident = source.get_incident(number)
+    incident = get_source().get_incident(number)
     if not incident:
         text, spoken = personalize.apologize(
             INCIDENT_NOT_FOUND_TEXT.format(number=number), INCIDENT_NOT_FOUND_SPOKEN
         )
         return _incident_message(text, spoken)
+    return report_on_incident(question, incident)
 
+
+def report_on_incident(question: str, incident: dict) -> ChatResponse:
+    """Answer `question` from this incident's record and its latest work notes."""
+    source = get_source()
+    number = raw_value(incident.get("number"))
     notes = source.get_work_notes(
         raw_value(incident.get("sys_id")), get_settings().incident_notes_limit
     )
@@ -242,76 +228,17 @@ def _spoken_choices(intro: str, incidents: list[dict], question: str) -> str:
     return f"{intro}: {listing}. {question}"
 
 
-def run_named_incident_chat(
-    question: str, search_text: str, incident_word: bool
-) -> ChatResponse | None:
-    """Find the incident named in `search_text` (by title, service or system) and report on it.
-
-    Returns None when no incident matches, so the caller can carry on. Several equally good
-    matches get a list and a question back. `question` is still what the model answers.
-    """
-    matches = find_by_name(search_text, get_source().get_recent_incidents(), incident_word)
-    if not matches:
-        return None
-    if len(matches) == 1:
-        return run_incident_chat(question, raw_value(matches[0].get("number")))
-
-    shown = matches[:MAX_LISTED]
-    lines = [
-        f"- **{raw_value(m.get('number'))}**: {raw_value(m.get('short_description'))} "
-        f"({label(m.get('assignment_group'))})"
-        for m in shown
-    ]
-    text = f"I found {len(matches)} incidents that could match. Which one do you mean?\n\n"
-    spoken = _spoken_choices(
-        f"I found {len(matches)} incidents that could match", matches, "Which one do you mean?"
-    )
-    return _incident_message(
-        text + "\n".join(lines), personalize.addressed(spoken, "clarify"), _choices(shown)
-    )
-
-
-def _route_by_intent(
-    question: str, intent: Intent, incident_context: str | None
-) -> ChatResponse | None:
-    """Act on the model's routing decision. None means the question is for the knowledge base."""
-    if intent.incident_number:
-        return run_incident_chat(question, intent.incident_number)
-    # A list question ("show me the resolved tickets") is not about the previous incident,
-    # even if the model also flags it as a follow-up.
-    if intent.kind == "incident_list":
-        return run_incident_list_chat(
-            question, intent.list_state, intent.list_priority, intent.list_group,
-            intent.incident_name,
-        )
-    # The model can set this and still call the question "knowledge"; trust the reference.
-    if intent.about_previous and incident_context:
-        return run_incident_chat(question, incident_context)
-    if intent.kind == "knowledge":
-        return None
-    if intent.kind == "p1_list":
-        return run_active_p1_chat(question)
-    if intent.incident_name:
-        named = run_named_incident_chat(question, intent.incident_name, incident_word=True)
-        if named:
-            return named
-        (text,) = personalize.apologize(INCIDENT_NAME_NOT_FOUND_TEXT.format(name=intent.incident_name))
-        return _incident_message(text)
-    # An incident question that identifies no incident: report the active P1s.
-    return run_active_p1_chat(question)
-
-
 _speculation_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="speculate")
 
 
 def _speculate(question: str) -> Future | None:
-    """Start the KB search for `question` while the routing model is still deciding.
+    """Start the KB search for `question` while the agent is still deciding what to do.
 
     Most questions are for the KB and need the question as written, so this hides the search
-    behind the routing call. `_retrieve` throws the result away when it turns out not to fit.
+    behind the agent's first call. `_retrieve` throws the result away when it turns out not to fit.
     """
     s = get_settings()
-    if not (s.speculative_retrieval and s.intent_model_id and s.kb_id):
+    if not (s.speculative_retrieval and s.agent_model_id and s.kb_id):
         return None
     return _speculation_pool.submit(kb.retrieve, question)
 
@@ -325,50 +252,36 @@ def _retrieve(query: str, question: str, speculative: Future | None) -> list[kb.
     return kb.retrieve(query)
 
 
-def run_chat(question: str, incident_context: str | None = None) -> ChatResponse:
-    """Answer from live incident data when the question is about an incident, else from the KB.
-
-    An incident number is recognised directly. Otherwise a small model decides whether the
-    question is about an incident (by name, or as a follow-up on the previous one,
-    `incident_context`), asks for a list of incidents, or is for the knowledge base. If that
-    model is off or fails, the knowledge base answers.
-    """
-    number = extract_incident_number(question)
-    if number:
-        return run_incident_chat(question, number)
-
-    speculative = _speculate(question)
-    try:
-        intent = classify_intent(question, incident_context)
-    except (BotoCoreError, ClientError) as e:
-        log.warning("Intent model failed, answering from the knowledge base: %s", e)
-        intent = None
-    turn.checkpoint()
-    # Without a routing decision (model off, failed or unusable) the KB answers.
-    routed = _route_by_intent(question, intent, incident_context) if intent is not None else None
-    if routed is not None:
-        if speculative is not None:
-            speculative.cancel()  # an incident answer: the passages are not needed
-        return routed
-
-    # A follow-up such as "tell me more" would retrieve nothing useful on its own.
-    query = (intent.standalone_question if intent else "") or question
-    log.info("KB search: %r (history turns: %d)", query, conversation.count())
+def search_kb(query: str, question: str, speculative: Future | None) -> list[kb.Chunk]:
+    """Relevant passages for `query`, reusing the early search when it was for the same text."""
+    log.info("KB search: %r", query)
     turn.checkpoint()
     llm.notify("progress", "searching_kb")
     chunks = _retrieve(query, question, speculative)
     turn.checkpoint()  # the search can take a while: do not go on to the model if nobody waits
+    return chunks
+
+
+def answer_from_kb(question: str, speculative: Future | None = None) -> ChatResponse:
+    """Search the knowledge base for the question as asked and answer from what it finds. Used
+    when the agent cannot decide (its model is off or failed)."""
+    chunks = search_kb(question, question, speculative)
+    return answer_from_passages(question, chunks) or _not_found()
+
+
+def answer_from_passages(question: str, chunks: list[kb.Chunk]) -> ChatResponse | None:
+    """The answer to `question` written from `chunks` only, or None when they do not hold it."""
     # Hard gate: with no relevant passages the model is never called, so it cannot
     # answer from its own knowledge.
     if not chunks:
-        return _not_found()
+        return None
 
     turn.checkpoint()
     llm.notify("progress", "drafting")
     result = llm.answer(question, chunks)
     turn.checkpoint()
     if not result.found or not result.answer:
-        return _not_found()
+        return None
 
     spoken = result.spoken or strip_markdown(result.answer)
     spoken = enforce_word_cap(spoken, get_settings().voice_max_words, llm.shorten)
@@ -381,3 +294,11 @@ def run_chat(question: str, incident_context: str | None = None) -> ChatResponse
             sources.append(Source(name=c.name, uri=c.uri))
 
     return ChatResponse(answer=result.answer, spoken=spoken, grounded=True, sources=sources)
+
+
+def run_chat(question: str, incident_context: str | None = None) -> ChatResponse:
+    """Answer one question. The agent decides how: which tools to use, in what order, and when
+    it has its answer. `incident_context` is the incident the previous answer was about."""
+    from .agent import run  # agent.py is built on this module
+
+    return run(question, incident_context)

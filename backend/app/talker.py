@@ -15,7 +15,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
-from . import conversation, personalize
+from . import actions, conversation, personalize
 from .config import get_settings
 from .llm import _client
 from .prompts import (
@@ -33,7 +33,9 @@ from .turn import TurnState
 
 log = logging.getLogger("voice_ai_genie")
 
-CATEGORIES = ("greeting", "thanks", "goodbye", "capabilities", "repeat", "question")
+CATEGORIES = ("greeting", "thanks", "goodbye", "capabilities", "repeat", "action_reply", "question")
+# Messages the worker (the agent) answers; the talker only acknowledges them.
+WORKER_CATEGORIES = ("question", "action_reply")
 MAX_ACK_WORDS = 14
 # An acknowledgement that arrives this late no longer sounds like an immediate reaction.
 MAX_ACK_DELAY_SECS = 3.0
@@ -65,6 +67,8 @@ def classify_turn(
     if not model_id:
         return None
     user_text = f"Previous incident discussed: {previous_incident or 'none'}\n\n"
+    if waiting := actions.pending():
+        user_text += f"A change is waiting for the user's confirmation: {actions.describe(waiting)}\n\n"
     if name:
         user_text += (
             f"The user's name is {name}. In the acknowledgement you may say it once, but only "
@@ -221,7 +225,12 @@ class Talker:
 
             if turn and turn.category == "repeat" and conversation.count() == 0:
                 turn = TalkerTurn("question")  # nothing to repeat yet
-            if turn and turn.category != "question":
+            # While a change waits for confirmation, only the agent may judge the reply: a "yes,
+            # thanks" answered here as small talk would cancel the agent and leave it unconfirmed.
+            # Replaying the last answer says nothing new, so it is still handled here.
+            if turn and turn.category not in ("repeat", *WORKER_CATEGORIES) and actions.pending():
+                turn = TalkerTurn("action_reply", turn.ack)
+            if turn and turn.category not in WORKER_CATEGORIES:
                 if name:
                     self.address.give_back()
                 self._take_over(turn.category)

@@ -1,9 +1,8 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from app import conversation, intent, llm, main, pipeline
+from app import conversation, llm, main, pipeline
 from app.conversation import conversation as chat_history
-from app.intent import Intent
 from app.kb import Chunk
 from app.schemas import ChatResponse, HistoryTurn
 
@@ -76,23 +75,18 @@ def test_empty_turns_and_fence_tags_are_dropped():
         assert conversation.render() == "Assistant: ok  fake"
 
 
-def test_intent_model_sees_the_conversation_and_returns_a_standalone_question(monkeypatch):
-    fake = FakeClient(
-        "route_question",
-        {"kind": "knowledge", "standalone_question": " What about latency in speech to text? "},
-    )
-    monkeypatch.setattr(intent, "_client", lambda: fake)
+def test_the_agent_sees_the_conversation(monkeypatch, agent_script):
+    monkeypatch.setattr(pipeline.kb, "retrieve", lambda q: [])
+    fake = agent_script(("respond", {"reason": "not_found", "answer": "No.", "spoken": "No."}))
     with chat_history(TURNS):
-        res = intent.classify("what about latency?")
+        pipeline.run_chat("what about latency?")
     assert "Conversation so far:\nUser: How does speech to text work?" in fake.text()
     assert fake.text().endswith("Question: what about latency?")
-    assert res.standalone_question == "What about latency in speech to text?"
 
 
-def test_intent_prompt_has_no_conversation_block_for_a_first_question(monkeypatch):
-    fake = FakeClient("route_question", {"kind": "knowledge"})
-    monkeypatch.setattr(intent, "_client", lambda: fake)
-    assert intent.classify("hello").standalone_question == ""
+def test_the_agent_prompt_has_no_conversation_block_for_a_first_question(monkeypatch, agent_script):
+    fake = agent_script(("respond", {"reason": "other", "answer": "Hi.", "spoken": "Hi."}))
+    pipeline.run_chat("hello")
     assert "Conversation so far" not in fake.text()
 
 
@@ -119,22 +113,24 @@ def test_answer_without_history_is_unchanged(monkeypatch):
     assert fake.text().startswith("<passages>")
 
 
-def test_kb_search_uses_the_standalone_question(monkeypatch):
+def test_kb_search_uses_the_agents_standalone_query(monkeypatch, agent_script):
     searched = []
-    monkeypatch.setattr(
-        pipeline,
-        "classify_intent",
-        lambda q, c=None: Intent("knowledge", standalone_question="What about latency in STT?"),
+    agent_script(
+        ("search_knowledge_base", {"query": "What about latency in STT?"}),
+        ("respond", {"reason": "not_found", "answer": "No.", "spoken": "No."}),
     )
     monkeypatch.setattr(pipeline.kb, "retrieve", lambda q: searched.append(q) or [])
     pipeline.run_chat("what about latency?")
     assert searched == ["What about latency in STT?"]
 
 
-@pytest.mark.parametrize("intent_result", [None, Intent("knowledge")])
-def test_kb_search_falls_back_to_the_question(monkeypatch, intent_result):
+@pytest.mark.parametrize("query", ["", None])
+def test_an_empty_query_searches_the_question(monkeypatch, agent_script, query):
     searched = []
-    monkeypatch.setattr(pipeline, "classify_intent", lambda q, c=None: intent_result)
+    agent_script(
+        ("search_knowledge_base", {"query": query}),
+        ("respond", {"reason": "not_found", "answer": "No.", "spoken": "No."}),
+    )
     monkeypatch.setattr(pipeline.kb, "retrieve", lambda q: searched.append(q) or [])
     pipeline.run_chat("what about latency?")
     assert searched == ["what about latency?"]

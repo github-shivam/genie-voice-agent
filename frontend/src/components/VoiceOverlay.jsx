@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import ActionCard from "./ActionCard.jsx";
 
 const LABELS = {
   connecting: "Getting ready…",
@@ -59,6 +60,10 @@ export default function VoiceOverlay({
   genieLine,
   incident,
   choices,
+  action,
+  actionStatus,
+  onConfirmAction,
+  onCancelAction,
   notice,
   captions,
   micOn,
@@ -168,6 +173,20 @@ export default function VoiceOverlay({
           ) : (
             <p className="cap-empty">Captions will appear here</p>
           )}
+        </div>
+      )}
+
+      {/* A change waiting for confirmation is always shown, captions or not: the person must be
+          able to see exactly what a "yes" would write. */}
+      {action && (
+        <div className="voice-action">
+          <ActionCard
+            action={action}
+            status={actionStatus}
+            onConfirm={onConfirmAction}
+            onCancel={onCancelAction}
+            compact
+          />
         </div>
       )}
 

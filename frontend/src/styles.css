@@ -55,6 +55,9 @@ header h1 { margin: 0; font-size: 1.1rem; }
 .signout-error { margin: 10px 16px 0; padding: 8px 12px; border-radius: 10px; background: var(--error-bg); color: var(--error-text); font-size: 0.875rem; }
 
 main {
+  /* Positioned, so anything absolutely positioned inside a message stays inside this scroll area
+     instead of making the page taller (the page would then scroll and leave the chat blank). */
+  position: relative;
   flex: 1;
   overflow-y: auto;
   padding: 16px;
@@ -409,6 +412,57 @@ summary { cursor: pointer; }
 .cap-choice-num { font-size: 0.75rem; opacity: 0.6; padding-top: 2px; font-variant-numeric: tabular-nums; }
 .cap-choice-group { grid-column: 2; font-size: 0.78rem; opacity: 0.55; }
 .cap-empty { margin: auto !important; font-size: 0.9rem; opacity: 0.4; }
+
+/* A change Genie proposed: exactly what will be written, with Confirm and Cancel. */
+.action-card {
+  position: relative; /* holds its .visually-hidden text */
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 0.875rem;
+  text-align: left;
+}
+.action-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.action-changes { margin: 0 0 6px; }
+.action-change { display: grid; grid-template-columns: minmax(7rem, auto) 1fr; gap: 10px; }
+.action-change dt { color: var(--muted); }
+.action-change dd { margin: 0; overflow-wrap: anywhere; }
+.action-change .old { text-decoration: line-through; color: var(--muted); }
+.action-change .new { font-weight: 600; }
+.action-note { margin-bottom: 6px; }
+.action-note p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.action-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
+.action-buttons button {
+  font: inherit;
+  padding: 5px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.action-buttons button.confirm { background: var(--accent); border-color: var(--accent); color: #fff; }
+.action-status { margin-top: 8px; color: var(--muted); }
+.action-status.confirmed { color: var(--accent); font-weight: 600; }
+.visually-hidden {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+/* In voice mode the card sits under the captions, on the dark background. */
+.voice-action { width: min(720px, calc(100% - 32px)); margin-top: 12px; max-height: 30vh; overflow-y: auto; }
+.voice-action .action-card { margin: 0; background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.35); }
+.voice-action .muted, .voice-action .action-change dt, .voice-action .action-change .old { color: inherit; opacity: 0.65; }
 
 .voice-notice {
   margin-top: 12px;

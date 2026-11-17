@@ -69,8 +69,11 @@ class DynamoIncidentEditor(DynamoIncidentSource):
         items.sort(key=lambda n: str(n.get("sys_created_on") or ""), reverse=True)  # stable
         return items
 
-    def update_incident(self, number: str, changes: dict, now: datetime | None = None) -> dict:
-        """Apply `changes` (field -> new value, names for group and user) and return the record."""
+    def update_incident(
+        self, number: str, changes: dict, now: datetime | None = None, by: str = EDITOR_NAME
+    ) -> dict:
+        """Apply `changes` (field -> new value, names for group and user) and return the record.
+        `by` is recorded as who made the change."""
         now = now or datetime.now(timezone.utc)
         current = self.get_incident(number)
         if current is None:
@@ -85,7 +88,7 @@ class DynamoIncidentEditor(DynamoIncidentSource):
         if values.get("state", raw_value(current.get("state"))) != "3":
             values["hold_reason"] = ""  # a hold reason only makes sense while On Hold
         values["sys_updated_on"] = _stamp(now)
-        values["sys_updated_by"] = EDITOR_NAME
+        values["sys_updated_by"] = by
 
         names = {f"#f{i}": field for i, field in enumerate(values)}
         expression = ", ".join(f"#f{i} = :v{i}" for i in range(len(values)))

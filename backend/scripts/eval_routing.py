@@ -1,14 +1,14 @@
-"""Measure how often questions are routed to the right place, using the live routing model.
+"""Measure how often the agent sends questions to the right place, using the live agent model.
 
 Run from the backend folder:
     python -m scripts.eval_routing                 # every case in routing_cases.json, 3 runs each
     python -m scripts.eval_routing --runs 1        # one run each
     python -m scripts.eval_routing --out results.json
 
-Each case goes through the real routing: the incident-number check, the intent model on
-Bedrock, and the routing code in pipeline.py, with the sample incidents from backend/seed as
-the incident data. Nothing after the routing decision runs: no knowledge-base search, no
-answer model, no DynamoDB. So the cost is one small intent-model call per case and run.
+Each case goes through the real agent (agent.py): the agent model on Bedrock decides which tools to
+call, and the real tool code runs against the sample incidents from backend/seed. What would write
+the final answer is stubbed: no knowledge-base search, no answer model, no DynamoDB. A case costs
+one to AGENT_MAX_STEPS small agent-model calls per run.
 
 Two scores are reported:
   route  the question went to the right source (knowledge base or incident data)
@@ -17,20 +17,23 @@ Two scores are reported:
 """
 
 import argparse
+import dataclasses
 import json
 import statistics
 import sys
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from pathlib import Path
 
-from app import conversation, pipeline
-from app.intent import classify
+from app import agent, conversation, pipeline
+from app.agent import Final
 from app.schemas import ChatResponse, HistoryTurn
 from app.seed_data import load_seed
 
 CASES_FILE = Path(__file__).with_name("routing_cases.json")
+INCIDENT_TOOLS = {"get_incident", "find_incidents", "list_active_p1s"}
 
 HISTORIES = {
     "p1_listing": [
@@ -62,9 +65,11 @@ HISTORIES = {
     ],
 }
 
+_calls: ContextVar[list] = ContextVar("eval_calls")
+
 
 class _Outcome(ChatResponse):
-    """What the routing decided, returned by the stubbed destinations."""
+    """Where the agent sent the question, returned by the stubbed destinations."""
 
 
 def _marker(kind: str, **details) -> _Outcome:
@@ -75,40 +80,61 @@ class _SeedSource:
     def __init__(self):
         self.incidents, _ = load_seed()
 
+    def get_incident(self, number):
+        return next((i for i in self.incidents if i["number"] == number), None)
+
+    def get_work_notes(self, sys_id, limit):
+        return []
+
+    def get_active_p1s(self):
+        return [i for i in self.incidents if i.get("priority") == "1" and i.get("state") in ("1", "2", "3")]
+
     def get_recent_incidents(self, days: int = 7):
         return self.incidents
+
+
+def _recorded(tool: agent.Tool) -> agent.Tool:
+    def run(t, data):
+        _calls.get().append((tool.name, data))
+        return tool.run(t, data)
+
+    return dataclasses.replace(tool, run=run)
 
 
 def _install_stubs() -> None:
     source = _SeedSource()
     pipeline.get_source = lambda: source
+    pipeline.report_on_incident = lambda question, incident: _marker("incident", number=incident["number"])
     pipeline.run_incident_chat = lambda question, number: _marker("incident", number=number)
     pipeline.run_active_p1_chat = lambda question: _marker("p1_list")
     pipeline.run_incident_list_chat = lambda question, state="", priority="", group="", subject="": (
         _marker("list", state=state, priority=priority, group=group, subject=subject)
     )
-    # run_named_incident_chat stays real: it matches names against the sample incidents and
-    # calls the stubbed run_incident_chat for a single match.
+    # The agent model failing falls back to the knowledge base.
+    pipeline.answer_from_kb = lambda question, speculative=None: _marker("kb", fallback=True)
+    pipeline._speculate = lambda question: None
+    tools = dict(agent.TOOLS)
+    tools["search_knowledge_base"] = dataclasses.replace(
+        tools["search_knowledge_base"],
+        run=lambda t, data: Final(_marker("kb", query=str(data.get("query") or ""))),
+    )
+    agent.TOOLS = {name: _recorded(tool) for name, tool in tools.items()}
 
 
 def _decide(case: dict) -> dict:
-    """Route one case and describe where it went."""
-    question, prev = case["q"], case.get("prev")
-    number = pipeline.extract_incident_number(question)
-    if number:
-        return {"kind": "incident", "number": number, "via": "number"}
+    """Ask one case and describe where it went."""
+    calls: list = []
+    _calls.set(calls)
     turns = [HistoryTurn(role=r, text=t) for r, t in HISTORIES.get(case.get("history"), [])]
     with conversation.conversation(turns):
-        intent = classify(question, prev)
-        routed = pipeline._route_by_intent(question, intent, prev) if intent else None
-    via = intent.kind if intent else "no usable intent"
-    if routed is None:
-        return {"kind": "kb", "via": via}
-    if isinstance(routed, _Outcome):
-        return {**json.loads(routed.answer), "via": via}
-    if routed.choices:  # several incidents matched the name
-        return {"kind": "ambiguous", "numbers": [c.number for c in routed.choices], "via": via}
-    return {"kind": "name_not_found", "via": via, "name": intent.incident_name}
+        res = agent.run(case["q"], case.get("prev"))
+    via = " > ".join(name for name, _ in calls) or "fallback"
+    incident_source = any(name in INCIDENT_TOOLS for name, _ in calls)
+    if isinstance(res, _Outcome):
+        got = json.loads(res.answer)
+    else:  # the agent replied itself
+        got = {"kind": "respond", "said": res.answer[:160], "choices": [c.number for c in res.choices]}
+    return {**got, "via": via, "incident_source": incident_source or got["kind"] not in ("kb", "respond")}
 
 
 def _squash(text: str) -> str:
@@ -120,11 +146,21 @@ def _accepts(expected, value: str) -> bool:
     return value in options
 
 
+def _route_ok(case: dict, got: dict) -> bool:
+    if case["expect"] == "kb":
+        return got["kind"] == "kb"
+    if case["expect"] == "kb_or_respond":
+        return not got["incident_source"]
+    return got["incident_source"]
+
+
 def _exact(case: dict, got: dict) -> bool:
     expect = case["expect"]
     kind = got["kind"]
     if expect == "kb":
         return kind == "kb"
+    if expect == "kb_or_respond":
+        return kind in ("kb", "respond") and not got["incident_source"]
     if expect == "incident":
         return kind == "incident" and got["number"] == case["number"]
     if expect == "p1_list":
@@ -161,18 +197,18 @@ def _run_one(case: dict) -> dict:
         got = _decide(case)
     except Exception as e:  # noqa: BLE001 - an error is a result here, not a crash
         return {"case": case, "error": f"{type(e).__name__}: {e}", "secs": time.perf_counter() - start}
-    want_kb = case["expect"] == "kb"
     return {
         "case": case,
         "got": got,
-        "route_ok": (got["kind"] == "kb") == want_kb,
+        "route_ok": _route_ok(case, got),
         "exact_ok": _exact(case, got),
         "secs": time.perf_counter() - start,
     }
 
 
 def _describe(got: dict) -> str:
-    details = ", ".join(f"{k}={v!r}" for k, v in got.items() if k not in ("kind", "via") and v)
+    skip = ("kind", "via", "incident_source")
+    details = ", ".join(f"{k}={v!r}" for k, v in got.items() if k not in skip and v)
     return f"{got['kind']}({details}) via {got['via']}"
 
 
@@ -183,7 +219,7 @@ def _pct(n: int, d: int) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--runs", type=int, default=3, help="times to run each case")
-    parser.add_argument("--workers", type=int, default=6, help="model calls in parallel")
+    parser.add_argument("--workers", type=int, default=6, help="cases in parallel")
     parser.add_argument("--group", help="only run cases in this group")
     parser.add_argument("--out", help="write every result to this JSON file")
     args = parser.parse_args()
@@ -200,10 +236,13 @@ def main() -> int:
     done = [r for r in results if "error" not in r]
     errors = [r for r in results if "error" in r]
 
-    print(f"{len(cases)} cases x {args.runs} runs = {len(results)} routing decisions\n")
+    print(f"{len(cases)} cases x {args.runs} runs = {len(results)} agent decisions\n")
     print(f"route  (right source)   {_pct(sum(r['route_ok'] for r in done), len(done))}")
     print(f"exact  (right target)   {_pct(sum(r['exact_ok'] for r in done), len(done))}")
     print(f"errors (model failed)   {len(errors)}")
+    fallbacks = sum(1 for r in done if r["got"].get("fallback"))
+    if fallbacks:
+        print(f"fell back to the KB     {fallbacks} (the agent model failed or chose no tool)")
 
     print("\nBy group                 route              exact")
     by_group = defaultdict(list)
@@ -218,12 +257,14 @@ def main() -> int:
     for r in done:
         per_case[r["index"]].append(r)
     unstable = [rs for rs in per_case.values() if len({_describe(r["got"]) for r in rs}) > 1]
-    print(f"\nCases routed differently across runs: {len(unstable)} of {len(per_case)}")
+    print(f"\nCases decided differently across runs: {len(unstable)} of {len(per_case)}")
 
-    secs = sorted(r["secs"] for r in done if r["got"].get("via") != "number")
+    secs = sorted(r["secs"] for r in done)
     if secs:
         p95 = secs[min(len(secs) - 1, int(0.95 * len(secs)))]
-        print(f"Model routing time: median {statistics.median(secs):.2f}s, p95 {p95:.2f}s, max {secs[-1]:.2f}s")
+        print(f"Agent time per question: median {statistics.median(secs):.2f}s, p95 {p95:.2f}s, max {secs[-1]:.2f}s")
+        steps = Counter(len(r["got"]["via"].split(" > ")) for r in done)
+        print("Tool calls per question: " + ", ".join(f"{n}: {c}" for n, c in sorted(steps.items())))
 
     misses = [rs for rs in per_case.values() if not all(r["exact_ok"] for r in rs)]
     if misses:
@@ -240,6 +281,11 @@ def main() -> int:
                 for r in rs if not r["exact_ok"]
             ).items():
                 print(f"      {n}/{len(rs)} runs: {desc}")
+    replies = [r for r in done if r["got"]["kind"] == "respond" and r["case"]["expect"] == "kb_or_respond"]
+    if replies:
+        print("\nThe agent's own replies to out-of-scope questions (check none states a fact):")
+        for r in replies:
+            print(f"  {r['case']['q']!r}: {r['got']['said']!r}")
     for r in errors:
         print(f"\nERROR {r['case']['q']!r}: {r['error']}")
 

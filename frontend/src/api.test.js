@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chatStream } from "./api.js";
+import { cancelAction, chatStream, confirmAction } from "./api.js";
 
 // A streaming /api/chat/stream response made of the given events, split awkwardly on purpose.
 function stubStream(events) {
@@ -61,5 +61,33 @@ describe("chatStream", () => {
       { type: "done", response: RESPONSE },
     ]);
     await expect(chatStream("q", null, [], { onSpoken: () => {}, onAnswer: () => {} })).resolves.toEqual(RESPONSE);
+  });
+});
+
+describe("confirmAction and cancelAction", () => {
+  function stubFetch(status, body) {
+    const fetch = vi.fn(async () => new Response(JSON.stringify(body), { status }));
+    vi.stubGlobal("fetch", fetch);
+    return fetch;
+  }
+
+  it("confirms the change with its id and returns Genie's report", async () => {
+    const report = { ...RESPONSE, kind: "incident", answer: "Done." };
+    const fetch = stubFetch(200, report);
+    await expect(confirmAction("abc123")).resolves.toEqual(report);
+    expect(fetch).toHaveBeenCalledWith("/api/actions/abc123/confirm", { method: "POST" });
+  });
+
+  it("cancels the change with its id", async () => {
+    const fetch = stubFetch(200, { ok: true });
+    await expect(cancelAction("abc123")).resolves.toEqual({ ok: true });
+    expect(fetch).toHaveBeenCalledWith("/api/actions/abc123/cancel", { method: "POST" });
+  });
+
+  it("rejects with the backend's reason and status once the change is gone", async () => {
+    stubFetch(404, { detail: "This change has expired or was already handled. Nothing was written." });
+    const error = await confirmAction("abc123").catch((e) => e);
+    expect(error.status).toBe(404);
+    expect(error.message).toMatch(/Nothing was written/);
   });
 });

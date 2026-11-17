@@ -49,6 +49,34 @@ class IncidentChoice(BaseModel):
     group: str = ""
 
 
+class ActionChange(BaseModel):
+    """One field of an incident as it is now and as the proposed change would leave it."""
+
+    field: str
+    label: str
+    old: str
+    new: str
+
+
+class ActionNote(BaseModel):
+    text: str
+    element: Literal["work_notes", "comments"]
+
+
+class PendingAction(BaseModel):
+    """A change to an incident that the agent proposed and the person has not confirmed yet.
+
+    It is exactly what will be written on confirmation, so the screen shows this and not the
+    model's wording of it."""
+
+    id: str
+    number: str
+    title: str
+    changes: list[ActionChange] = []
+    note: ActionNote | None = None
+    expires_at: int  # Unix seconds
+
+
 class ChatResponse(BaseModel):
     answer: str
     spoken: str
@@ -62,6 +90,9 @@ class ChatResponse(BaseModel):
     # Small talk the talking agent handled itself: "chat". With `repeat` there is nothing new
     # to say; the client plays the previous spoken answer again.
     repeat: bool = False
+    # A change the agent proposed: shown with Confirm and Cancel buttons until it is confirmed,
+    # cancelled or expires.
+    pending_action: PendingAction | None = None
 
 
 class AdminStatus(BaseModel):

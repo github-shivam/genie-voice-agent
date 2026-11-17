@@ -203,6 +203,40 @@ def test_repeat_replays_without_saying_anything_new(agent, monkeypatch):
     assert events[0]["response"]["repeat"] is True
 
 
+def test_a_reply_to_a_waiting_change_is_left_to_the_worker(agent, monkeypatch):
+    t, state, events, _ = agent
+    _classify(monkeypatch, TalkerTurn("action_reply", "Okay, one moment."))
+    t.run("yes, go ahead", None)
+    assert events == [{"type": "say", "kind": "ack", "text": "Okay, one moment."}]
+    assert state.owner is None and not state.cancelled.is_set()
+
+
+@pytest.mark.parametrize("category", ["greeting", "thanks", "goodbye", "capabilities"])
+def test_while_a_change_waits_small_talk_is_left_to_the_worker(agent, monkeypatch, category):
+    # "Yes, thanks" read as thanks must not cancel the agent that would confirm the change.
+    t, state, events, _ = agent
+    monkeypatch.setattr(talker.actions, "pending", lambda: object())
+    _classify(monkeypatch, TalkerTurn(category))
+    t.run("yes, thanks", None)
+    assert [e["kind"] for e in events] == ["ack"]
+    assert state.owner is None and not state.cancelled.is_set()
+
+
+def test_while_a_change_waits_repeat_still_replays(agent, monkeypatch):
+    t, _, events, _ = agent
+    monkeypatch.setattr(talker.actions, "pending", lambda: object())
+    _classify(monkeypatch, TalkerTurn("repeat"))
+    with chat_history(HISTORY):
+        t.run("say that again", None)
+    assert events[0]["response"]["repeat"] is True
+
+
+def test_without_a_waiting_change_the_prompt_does_not_mention_one(monkeypatch):
+    fake = _model(monkeypatch, tool_input={"category": "question", "ack": "Sure."})
+    talker.classify_turn("yes")
+    assert "waiting" not in fake.kwargs["messages"][0]["content"][0]["text"]
+
+
 def test_repeat_with_nothing_to_repeat_is_treated_as_a_question(agent, monkeypatch):
     t, state, events, _ = agent
     _classify(monkeypatch, TalkerTurn("repeat"))

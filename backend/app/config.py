@@ -25,16 +25,32 @@ class Settings(BaseSettings):
     kb_id: str = ""
     bedrock_model_id: str = ""
 
-    # Small, fast model that decides whether a question is about a live incident or the
-    # knowledge base. Empty turns it off and routing falls back to simple rules.
-    intent_model_id: str = "us.anthropic.claude-haiku-5-5"
+    # The agent (agent.py): a small, fast model that reads each question and decides which tools
+    # to use (search the knowledge base, read or find incidents, propose a change), looks at what
+    # they return and decides the next step. Empty = no agent: every question is answered from
+    # the knowledge base as asked, as when the agent model fails.
+    agent_model_id: str = "us.anthropic.claude-haiku-5-5"
+    # At most this many agent model calls per question. The tool that writes the final answer
+    # (the answer model above) is not counted. The last allowed call can only reply.
+    agent_max_steps: int = 3
+    # Once a question has taken this long, the agent's next call can only reply.
+    agent_time_budget_secs: float = 15.0
+    # Let the agent change incidents and add work notes, always after the person confirms the
+    # exact change. Only for the owner account and only with INCIDENT_SOURCE=dynamodb. Unlike the
+    # incident editor it is not limited to this machine.
+    agent_actions_enabled: bool = False
+    # Changes waiting for confirmation, one per account, kept in this DynamoDB table (partition
+    # key 'user_id' String, TTL on 'expires_at'). scripts/seed_incidents.py creates it.
+    agent_actions_table: str = "genie_agent_actions"
+    # How long a proposed change can still be confirmed.
+    agent_action_ttl_secs: int = 120
 
     # The talking agent: for voice turns it acknowledges the question straight away, handles
     # small talk itself and narrates long waits while the worker (the normal pipeline) works.
     # Empty model id = canned acknowledgements only, with no model call.
     talker_enabled: bool = True
     talker_model_id: str = "us.anthropic.claude-haiku-5-5"
-    # Start the knowledge-base search while the routing model is still deciding.
+    # Start the knowledge-base search while the agent is still deciding.
     speculative_retrieval: bool = True
 
     retrieval_top_k: int = 5
