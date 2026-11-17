@@ -31,7 +31,8 @@ def for_talker() -> str:
     return "\n".join(f"- {p}" for p in phrases())
 
 
-def _listed(items: list[str]) -> str:
+def join_items(items: list[str]) -> str:
+    """"a", "a and b", "a, b, and c"."""
     if len(items) <= 2:
         return " and ".join(items)
     return f"{', '.join(items[:-1])}, and {items[-1]}"
@@ -39,4 +40,4 @@ def _listed(items: list[str]) -> str:
 
 def reply() -> str:
     """The fixed "what can you do?" reply, when no model writes one."""
-    return CAPABILITIES_REPLY.format(abilities=_listed(phrases()))
+    return CAPABILITIES_REPLY.format(abilities=join_items(phrases()))

@@ -83,6 +83,34 @@ class Settings(BaseSettings):
     # Start the knowledge-base search while the agent is still deciding.
     speculative_retrieval: bool = True
 
+    # Verified topic suggestions (topic_catalog.py). When a knowledge-base search does not answer,
+    # the agent is shown the nearest topics from a catalog built offline from the knowledge base
+    # (scripts/build_topic_catalog.py), each one checked to be answered by the real pipeline, and may
+    # offer them by id. Off = no suggestions; a not-found reply is the plain line. Turn it on only
+    # once the table exists and the backend may read it and call the embedding model.
+    topic_catalog_enabled: bool = False
+    # DynamoDB table: partition key 'version' (String), sort key 'topic_id' (String). The build
+    # script creates it.
+    topic_catalog_table: str = "genie_topic_catalog"
+    # At most this many topics are offered with a not-found reply, and only those at least this
+    # similar to the search (cosine similarity of Titan embeddings, from -1 to 1).
+    topic_suggestions_k: int = 2
+    topic_suggestion_min_score: float = 0.3
+    # Embeds catalog questions (when building) and failed searches (when suggesting).
+    topic_embedding_model_id: str = "amazon.titan-embed-text-v2:0"
+    # Each backend instance keeps the catalog in memory and reads it again after this long.
+    topic_catalog_refresh_secs: int = 300
+    # Building the catalog: the model that proposes topics from each document (empty =
+    # BEDROCK_MODEL_ID), how many per document, the similarity above which two candidates count as
+    # the same topic, and the most words a topic's label may have.
+    topic_catalog_model_id: str = ""
+    topic_catalog_topics_per_doc: int = 4
+    topic_catalog_dedup_similarity: float = 0.9
+    topic_label_max_words: int = 6
+    # The knowledge base's data source, for listing its documents and reading its last sync. Empty =
+    # the knowledge base's only data source.
+    kb_data_source_id: str = ""
+
     # Semantic end of turn (eot.py): in voice mode a small model judges, from the words heard so
     # far and the conversation, whether the person has finished speaking, and the browser commits
     # the turn after a pause that fits: short when they have finished, long when they are mid-thought.

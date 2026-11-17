@@ -12,7 +12,7 @@ from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Uploa
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 
-from . import actions, eot, llm, personalize, quota, talker, turn, users
+from . import actions, eot, llm, personalize, quota, talker, topic_catalog, turn, users
 from . import elevenlabs_client as eleven
 from .admin import router as admin_router
 from .auth import current_user
@@ -55,7 +55,18 @@ async def lifespan(app: FastAPI):
     # The owner and tester accounts come from config; bad settings stop the backend here.
     ready = users.sync_accounts(get_settings())
     log.info("Accounts ready: %s", ", ".join(u.role for u in ready) or "none")
+    if get_settings().topic_catalog_enabled:
+        # Reports a missing table or permission once, and a catalog older than the last sync,
+        # without holding up startup.
+        threading.Thread(target=_check_topic_catalog, daemon=True, name="topic-catalog").start()
     yield
+
+
+def _check_topic_catalog() -> None:
+    try:
+        topic_catalog.check_at_startup()
+    except Exception:
+        log.exception("Could not check the topic catalog")
 
 
 app = FastAPI(title="Voice AI Genie", lifespan=lifespan)

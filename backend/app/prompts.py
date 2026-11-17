@@ -443,6 +443,54 @@ WAITING_LINES = (
     "This is taking a little longer than usual. Thanks for waiting.",
 )
 
+# --- Topic suggestions -------------------------------------------------------------------
+# Offered after a not-found reply. The topics come from the verified catalog (topic_catalog.py);
+# these lines only lead into their labels and carry no facts. One is picked by hashing the
+# question, as with CANNED_ACKS. `{topics}` is one label, or two joined with "and".
+
+SUGGESTION_LEAD_INS = (
+    "I can tell you about {topics}.",
+    "I do have information on {topics}.",
+    "You could ask me about {topics}.",
+)
+
+# Building the catalog (scripts/build_topic_catalog.py): a model proposes topics from one document.
+# Only the proposals the real answer pipeline then answers are kept, so this prompt need not be
+# perfect, only useful.
+TOPIC_PROPOSER_PROMPT = """You read one document from a knowledge base and propose topics a user could ask an assistant about, which this document answers directly and fully.
+
+Call the propose_topics tool with up to {count} topics, each with:
+- "label": a short noun phrase of at most {label_words} words that reads naturally after "I can tell you about", for example "how speech recognition handles accents". Lower case except names. Plain words only: no digits, no symbols, no markdown, no quotation marks.
+- "question": the natural question a user would ask to hear about it, standing on its own, answerable from this document alone.
+
+Pick topics that differ from each other and that the document covers in substance, not ones it only mentions. Never propose anything the document does not say."""
+
+PROPOSE_TOPICS_TOOL = {
+    "toolSpec": {
+        "name": "propose_topics",
+        "description": "Propose topics this document answers.",
+        "inputSchema": {
+            "json": {
+                "type": "object",
+                "properties": {
+                    "topics": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "label": {"type": "string"},
+                                "question": {"type": "string"},
+                            },
+                            "required": ["label", "question"],
+                        },
+                    }
+                },
+                "required": ["topics"],
+            }
+        },
+    }
+}
+
 # --- Personalization ---------------------------------------------------------------------
 # Fixed wording for lines that may address the person by name. They are never written by a
 # model, and the name is only ever a form of address (see personalize.py for when it is used).
