@@ -467,7 +467,9 @@ TOOLS: dict[str, Tool] = {
         Tool(
             "respond",
             "Reply to the user yourself: ask which one, say something was not found or cannot be "
-            "done, or report a change just written. Never states facts no tool returned. Ends the turn.",
+            "done, or report a change just written. Never states facts no tool returned, never names "
+            "topics Genie could help with (pass suggestion ids instead) and never says how Genie "
+            "works. Ends the turn.",
             {
                 "type": "object",
                 "properties": {
@@ -478,6 +480,12 @@ TOOLS: dict[str, Tool] = {
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "Numbers of incidents offered to pick from.",
+                    },
+                    "suggestions": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Ids of topics a tool result in this turn listed as verified "
+                        "answerable, to offer the user. Empty when none were listed.",
                     },
                     "incident_number": {
                         "type": "string",
@@ -629,7 +637,11 @@ def _loop(t: AgentTurn) -> ChatResponse:
             resp = _client().converse(
                 modelId=s.agent_model_id,
                 system=[
-                    {"text": agent_system_prompt(s.spoken_target_words, s.respond_capabilities_enabled)}
+                    {
+                        "text": agent_system_prompt(
+                            s.spoken_target_words, s.respond_capabilities_enabled, s.spoken_line_max_words
+                        )
+                    }
                 ],
                 messages=messages,
                 toolConfig={

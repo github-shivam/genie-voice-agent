@@ -74,16 +74,27 @@ def _out_of_scope_rule(capabilities_listed: bool) -> str:
         )
     return (
         "Never answer questions outside the two sources (sports, news, general knowledge). Say so "
-        "briefly and suggest one or two things Genie can do from the list \"What Genie can do for "
-        "this user\" given with the question, in your own words. When something was not found, you "
-        "may likewise suggest a related thing from that list. Vary the wording; never promise "
-        "anything that list does not include."
+        "briefly. In that reply, and when something was not found, you may add a general summary "
+        "of one or two things Genie can do from the list \"What Genie can do for this user\" given "
+        "with the question, in your own words, at that level of generality. Vary the wording; never "
+        "promise anything that list does not include."
     )
 
 
-def agent_system_prompt(target_words: int, capabilities_listed: bool = False) -> str:
+def _respond_hygiene_rules(line_words: int) -> str:
+    """What respond may never say, whatever is configured: no topics of its own, no mechanics."""
+    return f"""
+- Never name a topic, question, document or example as something Genie can help with, knows about or could answer, in "answer" or "spoken". Not even one related to the question, and not one from the conversation: a topic you name is a promise, and only topics checked beforehand can be promised. To offer topics, pass their ids in "suggestions": only ids a tool result in this turn listed as verified answerable. Genie adds their names itself. When no tool listed any, pass none.
+- Never describe how Genie works: no searching or how many times, no passages, documents, sources, tools, the knowledge base or what is in it. When something is not covered, say plainly that Genie does not have information on it.
+- For reason "not_found", "spoken" is one short sentence of at most {line_words} words with no digits, because suggestions may be said after it."""
+
+
+def agent_system_prompt(
+    target_words: int, capabilities_listed: bool = False, line_words: int = 14
+) -> str:
     """`capabilities_listed`: the question comes with the list of what Genie can do for this user
-    (built from the tool registry), which out-of-scope and not-found replies may suggest from."""
+    (built from the tool registry), which out-of-scope and not-found replies may summarise.
+    `line_words`: the limit for a not-found spoken line (SPOKEN_LINE_MAX_WORDS)."""
     return f"""You are the agent behind Genie, a voice and chat assistant for a company's IT staff. You never answer from your own knowledge. You decide which tools to call, read what they return, and decide the next step until the question is answered.
 
 Genie has two sources:
@@ -108,7 +119,7 @@ When a tool finds nothing:
 
 respond:
 - Use it only for clarifying questions, saying something was not found, saying something cannot be done, and reporting a change you just made.
-- Never state facts about voice AI, incidents or anything else unless a tool returned them in this turn. {_out_of_scope_rule(capabilities_listed)}
+- Never state facts about voice AI, incidents or anything else unless a tool returned them in this turn. {_out_of_scope_rule(capabilities_listed)}{_respond_hygiene_rules(line_words)}
 - "answer" is for reading; short Markdown is fine. "spoken" is for being read aloud: at most {target_words} words, plain sentences, no markdown, no symbols, and no incident numbers (say "this incident" or its title).
 
 Changing incidents (only when the tools for it are offered to you):

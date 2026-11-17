@@ -176,7 +176,20 @@ def test_the_agent_gets_the_capability_list_only_with_the_setting(monkeypatch, a
     fake = agent_script(("respond", {"reason": "cannot_do", "answer": "No.", "spoken": "No."}))
     agent.run("who won the world cup?")
     assert f"What Genie can do for this user:\n{capabilities.for_model()}" in fake.text()
-    assert "suggest one or two things Genie can do" in fake.requests[0]["system"][0]["text"]
+    assert "general summary of one or two things Genie can do" in fake.requests[0]["system"][0]["text"]
+
+
+@pytest.mark.parametrize("listed", [False, True])
+def test_respond_never_names_topics_or_mechanics_whatever_the_settings(listed):
+    """The hygiene rules hold with or without the capability list, and with the catalog off: the
+    agent may offer topics only as ids a tool listed, and never says how Genie works."""
+    text = prompts.agent_system_prompt(25, capabilities_listed=listed, line_words=14)
+    assert "Never name a topic, question, document or example" in text
+    assert "only ids a tool result in this turn listed as verified answerable" in text
+    assert "Never describe how Genie works: no searching or how many times, no passages" in text
+    assert "at most 14 words" in text
+    # The old rule invited the agent to make up a related topic when something was not found.
+    assert "suggest a related thing" not in text
 
 
 def test_an_agent_reply_is_never_grounded_even_with_suggestions(monkeypatch, agent_script):
