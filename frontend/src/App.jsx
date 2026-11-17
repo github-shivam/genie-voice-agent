@@ -523,6 +523,7 @@ export default function App() {
         grounded: res.grounded,
         incident: res.incident,
         choices: res.choices,
+        suggestions: res.suggestions,
         pendingAction: res.pending_action,
       };
       if (id === null) id = add({ role: "assistant", voice: spokenAloud, ...final });
@@ -572,6 +573,7 @@ export default function App() {
         grounded: res.grounded,
         incident: res.incident,
         choices: res.choices,
+        suggestions: res.suggestions,
       });
       if (shouldSpeak()) speakAnswer(id, res.spoken);
     } catch (e) {
@@ -955,6 +957,8 @@ export default function App() {
             playing={playingId === m.id}
             onPlay={() => speak(m.id, m.spoken, m.audioUrl, m.audioSpoken)}
             onStop={interruptSpeech}
+            onAsk={(q) => ask(q)}
+            busy={!!status || streaming}
             {...actionProps(m)}
           />
         ))}

@@ -448,6 +448,9 @@ WAITING_LINES = (
 # these lines only lead into their labels and carry no facts. One is picked by hashing the
 # question, as with CANNED_ACKS. `{topics}` is one label, or two joined with "and".
 
+# Said before the suggestions when the agent's own not-found line cannot be said (too long, digits).
+NOT_COVERED_SPOKEN = "I don't have information on that."
+
 SUGGESTION_LEAD_INS = (
     "I can tell you about {topics}.",
     "I do have information on {topics}.",

@@ -273,6 +273,7 @@ def test_stream_route_sends_events_then_the_final_response(monkeypatch):
         "kind": "kb",
         "incident": None,
         "choices": [],
+        "suggestions": [],
         "repeat": False,
         "pending_action": None,
     }

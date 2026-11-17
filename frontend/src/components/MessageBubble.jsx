@@ -1,5 +1,6 @@
 import ReactMarkdown from "react-markdown";
 import ActionCard from "./ActionCard.jsx";
+import SuggestionChips from "./SuggestionChips.jsx";
 
 const STATE_CLASS = {
   Resolved: "ok",
@@ -49,6 +50,8 @@ export default function MessageBubble({
   actionStatus,
   onConfirmAction,
   onCancelAction,
+  onAsk,
+  busy = false,
 }) {
   if (m.role === "user") return <div className="bubble user">{m.text}</div>;
   if (m.role === "error") return <div className="bubble error">{m.text}</div>;
@@ -57,6 +60,7 @@ export default function MessageBubble({
     <div className="bubble assistant">
       {m.incident && <IncidentCard incident={m.incident} />}
       <ReactMarkdown>{m.text}</ReactMarkdown>
+      <SuggestionChips suggestions={m.suggestions} onAsk={onAsk} disabled={busy} />
       {m.pendingAction && (
         <ActionCard
           action={m.pendingAction}
