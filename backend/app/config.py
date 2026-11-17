@@ -53,6 +53,35 @@ class Settings(BaseSettings):
     # Start the knowledge-base search while the agent is still deciding.
     speculative_retrieval: bool = True
 
+    # Semantic end of turn (eot.py): in voice mode a small model judges, from the words heard so
+    # far and the conversation, whether the person has finished speaking, and the browser commits
+    # the turn after a pause that fits: short when they have finished, long when they are mid-thought.
+    # Off = the fixed pause below, as before. The browser gets these values with its Scribe token.
+    eot_enabled: bool = False
+    eot_model_id: str = ""  # empty = TALKER_MODEL_ID
+    # The pause the browser waits before sending, from "surely finished" to "surely not finished".
+    eot_min_silence_ms: int = 500
+    eot_max_silence_ms: int = 2500
+    # The pause when the detector is off, slow or failed (Scribe's own pause detection).
+    eot_fallback_silence_ms: int = 800
+    # At or above this probability of having finished, the shortest pause is used.
+    eot_complete_threshold: float = 0.7
+    # The words heard must stop changing for this long before the detector is asked.
+    eot_stable_ms: int = 250
+    # An answer from the detector later than this is not waited for: the fixed pause is used.
+    # Measured with Haiku on Bedrock: median about 1.2 s, so a shorter timeout mostly falls back.
+    eot_timeout_ms: int = 1500
+    eot_max_tokens: int = 60
+    # Per-IP cap on the turn-taking model calls (end of turn, and what a remark while Genie works
+    # means), for the tester. They are not questions, so they never count against the hourly limit.
+    turn_taking_rate_limit_per_minute: int = 120
+    # Threads for those calls, apart from the chat threads.
+    turn_taking_workers: int = 8
+    # A question abandoned because the person kept talking (the browser merged the two halves and
+    # resent them as one) is not counted against the tester's hourly limit, if the backend saw it
+    # abandoned before any answer and the merged question arrives within this time.
+    quota_continuation_ttl_secs: int = 120
+
     retrieval_top_k: int = 5
     min_relevance_score: float = 0.35
     voice_max_words: int = 50

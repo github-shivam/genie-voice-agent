@@ -1,0 +1,24 @@
+{
+  "end_of_turn": [
+    {"partial": "How does speech to text work?", "complete": true},
+    {"partial": "how does speech to text work", "complete": true},
+    {"partial": "What's the latest on the payments outage", "complete": true},
+    {"partial": "Which P1 incidents are active", "complete": true},
+    {"partial": "yes", "complete": true, "history": "p1_listing"},
+    {"partial": "the second one", "complete": true, "history": "p1_listing"},
+    {"partial": "go on", "complete": true, "history": "kb_stt"},
+    {"partial": "thanks", "complete": true},
+    {"partial": "Explain word error rate", "complete": true},
+    {"partial": "is it resolved", "complete": true, "history": "incident_payments"},
+    {"partial": "How does", "complete": false},
+    {"partial": "What is the difference between", "complete": false},
+    {"partial": "Can you tell me about the", "complete": false},
+    {"partial": "I want to know how latency and", "complete": false},
+    {"partial": "What's the status of the incident that's affecting", "complete": false},
+    {"partial": "so the thing I'm wondering is", "complete": false},
+    {"partial": "how do I make transcription more accurate for", "complete": false},
+    {"partial": "Which teams are", "complete": false, "history": "incident_payments"},
+    {"partial": "and also", "complete": false, "history": "kb_stt"},
+    {"partial": "Tell me about barge-in and", "complete": false}
+  ]
+}

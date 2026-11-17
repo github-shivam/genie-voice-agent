@@ -2,6 +2,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
+# A request id made by the browser (a UUID, or anything similar).
+REQUEST_ID = r"^[A-Za-z0-9-]{8,64}$"
 
 class HistoryTurn(BaseModel):
     role: Literal["user", "assistant"]
@@ -25,6 +27,34 @@ class ChatRequest(BaseModel):
     # decides "good morning" or "good evening".
     since_name: int = Field(default=99, ge=0, le=999)
     local_hour: int | None = Field(default=None, ge=0, le=23)
+    # The browser's id for this request, and, when the person kept talking after a pause, the id
+    # of the request this one replaces (its question is the first half of this one). See quota.py.
+    request_id: str | None = Field(default=None, pattern=REQUEST_ID)
+    continues: str | None = Field(default=None, pattern=REQUEST_ID)
+
+
+class EndOfTurnRequest(BaseModel):
+    # What Scribe has heard of the turn so far.
+    partial: str = Field(min_length=1, max_length=2000)
+    history: list[HistoryTurn] = Field(default_factory=list, max_length=40)
+
+
+class EndOfTurnResponse(BaseModel):
+    # How likely the person has finished speaking (null when the detector is off or failed).
+    probability: float | None = None
+    # How long a pause, in ms, the browser should wait for before sending the turn.
+    wait_ms: int
+    source: Literal["model", "fallback", "off"]
+
+
+class TurnTakingConfig(BaseModel):
+    """What the browser needs to run end-of-turn detection (all from config.py)."""
+
+    enabled: bool
+    stable_ms: int
+    timeout_ms: int
+    fallback_silence_ms: int
+    max_silence_ms: int
 
 
 class Source(BaseModel):
@@ -186,3 +216,4 @@ class SttTokenResponse(BaseModel):
     token: str
     language_code: str | None = None
     keyterms: list[str] = []
+    turn_taking: TurnTakingConfig | None = None

@@ -4,9 +4,15 @@ import pytest
 from botocore.exceptions import ClientError
 
 from app import agent, pipeline
-from app.config import Settings
+from app.config import Settings, get_settings
 
 from .helpers import ScriptedAgent
+
+# The tests never read backend/.env: a developer's local settings (AGENT_ACTIONS_ENABLED=true, say)
+# must not change what the code under test does. Every Settings() built from here on uses the
+# defaults plus whatever a test passes in.
+Settings.model_config["env_file"] = None
+get_settings.cache_clear()
 
 REAL_SPECULATE = pipeline._speculate
 
@@ -41,9 +47,10 @@ def _fresh_rate_limits(monkeypatch):
     """Each test starts with empty per-IP and hourly budgets; the suite would otherwise share them."""
     from app import quota, rate_limit
 
-    for name in ("_limiter", "_chat_limiter", "_auth_limiter"):
+    for name in ("_limiter", "_chat_limiter", "_auth_limiter", "_turn_taking_limiter"):
         monkeypatch.setattr(rate_limit, name, None)
     monkeypatch.setattr(quota, "_hourly", None)
+    monkeypatch.setattr(quota, "_continuations", None)
 
 
 @pytest.fixture(autouse=True)
@@ -60,6 +67,7 @@ def _sign_in_skipped(monkeypatch):
         {
             quota.chat_guard: lambda: nobody,
             quota.speech_guard: lambda: None,
+            quota.turn_taking_guard: lambda: None,
             auth.current_user: lambda: nobody,
         },
     )

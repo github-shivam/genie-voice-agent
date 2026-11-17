@@ -143,6 +143,114 @@ def test_the_owner_does_not_use_up_the_testers_questions(clock, answered, no_per
     assert tester.get("/api/auth/usage").json()["remaining"] == 30
 
 
+# --- a question replaced by its continuation ------------------------------------------------
+
+
+@pytest.fixture
+def abandoning(monkeypatch):
+    """`run_chat` that, for a question in `abandon`, behaves as when the browser closes the stream
+    before anything is answered: the turn is abandoned and the worker stops at its checkpoint."""
+    from app import turn
+
+    states = []
+
+    class Recorded(turn.TurnState):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            states.append(self)
+
+    monkeypatch.setattr(main.turn, "TurnState", Recorded)
+    abandon = set()
+
+    def run(question, context):
+        if question in abandon:
+            states[-1].abandon()
+            turn.checkpoint()
+        return ANSWER
+
+    monkeypatch.setattr(main, "run_chat", run)
+    return abandon
+
+
+def _stream(client, message, **ids):
+    return client.post("/api/chat/stream", json={"message": message, **ids})
+
+
+def _remaining(client):
+    return client.get("/api/auth/usage").json()["remaining"]
+
+
+def test_a_merged_question_costs_one(clock, abandoning, no_per_ip_limit):
+    abandoning.add("what is the")
+    tester = _client(TESTER)
+    assert _stream(tester, "what is the", request_id="first-0001").status_code == 200
+    assert _remaining(tester) == 29
+    res = _stream(tester, "what is the latency", request_id="second-001", continues="first-0001")
+    assert res.status_code == 200
+    assert _remaining(tester) == 29
+
+
+def test_an_answered_question_is_never_given_back(clock, abandoning, no_per_ip_limit):
+    tester = _client(TESTER)
+    _stream(tester, "what is stt", request_id="first-0001")
+    _stream(tester, "what is stt really", request_id="second-001", continues="first-0001")
+    assert _remaining(tester) == 28
+
+
+def test_only_the_same_account_can_give_a_question_back(clock, abandoning, no_per_ip_limit, accounts):
+    abandoning.add("what is the")
+    tester = _client(TESTER)
+    _stream(tester, "what is the", request_id="first-0001")
+    owner = _client(OWNER)
+    _stream(owner, "what is the latency", request_id="second-001", continues="first-0001")
+    assert _remaining(tester) == 29
+    # And a question can be given back once only.
+    _stream(tester, "what is the latency", request_id="third-0001", continues="first-0001")
+    _stream(tester, "what is the latency", request_id="fourth-001", continues="first-0001")
+    assert _remaining(tester) == 28
+
+
+def test_a_request_cannot_continue_itself(clock, abandoning, no_per_ip_limit):
+    tester = _client(TESTER)
+    _stream(tester, "hi", request_id="same-00001", continues="same-00001")
+    assert _remaining(tester) == 29
+
+
+def test_the_per_ip_cap_still_counts_both_requests(clock, abandoning, accounts):
+    accounts.chat_rate_limit_per_minute = 2
+    abandoning.add("what is the")
+    tester = _client(TESTER)
+    _stream(tester, "what is the", request_id="first-0001")
+    _stream(tester, "what is the latency", request_id="second-001", continues="first-0001")
+    assert _stream(tester, "another", request_id="third-0001").status_code == 429
+
+
+def test_continuations_settle_in_either_order_and_expire():
+    c = Clock()
+    limiter = RateLimiter(10, quota.HOUR_SECS, clock=c)
+    store = quota.Continuations(lambda: limiter, ttl=120, clock=c)
+    key = "user:2"
+
+    # The merged question arrives before the backend has noticed the first was abandoned.
+    at = limiter.hit(key)
+    store.started(key, "first-0001", at)
+    assert store.continued(key, "first-0001") is False
+    assert store.ended(key, "first-0001", unanswered=True) is True
+    assert limiter.remaining(key) == 10
+
+    # Too late: the record has expired.
+    c.now += 1
+    at = limiter.hit(key)
+    store.started(key, "late-00001", at)
+    store.ended(key, "late-00001", unanswered=True)
+    c.now += 120
+    assert store.continued(key, "late-00001") is False
+    assert limiter.remaining(key) == 9
+
+    # Unknown ids give nothing back.
+    assert store.continued(key, "never-seen") is False
+
+
 # --- /api/auth/usage ----------------------------------------------------------------------
 
 

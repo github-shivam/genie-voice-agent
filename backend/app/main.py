@@ -12,24 +12,28 @@ from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Uploa
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 
-from . import actions, llm, personalize, talker, turn, users
+from . import actions, eot, llm, personalize, quota, talker, turn, users
 from . import elevenlabs_client as eleven
 from .admin import router as admin_router
 from .auth import current_user
 from .auth import router as auth_router
 from .config import get_settings
 from .conversation import conversation
+from .conversation import render as conversation_render
 from .incident_sources import IncidentSourceError
 from .pipeline import run_chat
-from .quota import chat_guard, speech_guard
+from .quota import chat_guard, speech_guard, turn_taking_guard
 from .quota import router as quota_router
 from .schemas import (
     ChatRequest,
     ChatResponse,
+    EndOfTurnRequest,
+    EndOfTurnResponse,
     GreetingResponse,
     SttResponse,
     SttTokenResponse,
     TtsRequest,
+    TurnTakingConfig,
 )
 from .tts_text import normalize_for_speech
 
@@ -123,6 +127,49 @@ def stt_token():
         token=token,
         language_code=s.elevenlabs_language_code or None,
         keyterms=eleven.realtime_keyterms(),
+        turn_taking=TurnTakingConfig(
+            enabled=eot.detector(s) is not None,
+            stable_ms=s.eot_stable_ms,
+            timeout_ms=s.eot_timeout_ms,
+            fallback_silence_ms=s.eot_fallback_silence_ms,
+            max_silence_ms=max(s.eot_max_silence_ms, s.eot_fallback_silence_ms),
+        ),
+    )
+
+
+# The turn-taking model calls run on threads of their own, so a slow one never holds up a question.
+_turn_taking_pool = ThreadPoolExecutor(
+    max_workers=get_settings().turn_taking_workers, thread_name_prefix="turn-taking"
+)
+
+
+@app.post(
+    "/api/voice/end-of-turn",
+    response_model=EndOfTurnResponse,
+    dependencies=[Depends(turn_taking_guard)],
+)
+async def end_of_turn(req: EndOfTurnRequest):
+    """Has the person finished speaking? The probability, and how long a pause to wait for before
+    the browser sends the turn. Never fails: when the detector is off, slow or broken the answer is
+    the fixed pause."""
+    s = get_settings()
+    d = eot.detector(s)
+    if d is None:
+        return EndOfTurnResponse(wait_ms=eot.wait_ms(None, s), source="off")
+    with conversation(req.history):
+        history = conversation_render()
+    # Not wait_for: that would wait for the model call to finish before giving up on it.
+    future = asyncio.get_running_loop().run_in_executor(
+        _turn_taking_pool, eot.predict, req.partial, history, d
+    )
+    done, _ = await asyncio.wait({future}, timeout=s.eot_timeout_ms / 1000)
+    if done:
+        p = future.result()
+    else:
+        log.info("End of turn: no answer within %d ms, using the fixed pause", s.eot_timeout_ms)
+        p = None
+    return EndOfTurnResponse(
+        probability=p, wait_ms=eot.wait_ms(p, s), source="model" if p is not None else "fallback"
     )
 
 
@@ -174,6 +221,10 @@ async def chat(req: ChatRequest, user=Depends(chat_guard)):
 DISCONNECT_POLL_SECS = 0.5
 
 
+def _ms(value: int | None) -> str:
+    return "none" if value is None else f"{value} ms"
+
+
 @app.post("/api/chat/stream")
 async def chat_stream(req: ChatRequest, request: Request, user=Depends(chat_guard)):
     """Same answer as /api/chat, sent as newline-delimited JSON events while it is written.
@@ -200,14 +251,24 @@ async def chat_stream(req: ChatRequest, request: Request, user=Depends(chat_guar
     # default-executor threads per open stream for the whole turn.)
     loop = asyncio.get_running_loop()
     events: asyncio.Queue[dict | None] = asyncio.Queue()
+    state = turn.TurnState()
+    # When the first line to speak and the first piece of the answer to speak went out, for the
+    # "Turn timing" log line (ms since the request arrived).
+    timing: dict[str, int] = {}
 
     def put(event: dict | None) -> None:
+        if event is not None:
+            kind = event.get("type")
+            if kind == "say":
+                timing.setdefault("say", state.elapsed_ms())
+            elif kind in ("spoken", "spoken_part"):
+                timing.setdefault("answer", state.elapsed_ms())
         try:
             loop.call_soon_threadsafe(events.put_nowait, event)
         except RuntimeError:
             pass  # the event loop has closed (server shutdown): nobody is reading any more
 
-    state = turn.TurnState()
+    quota.question_started(request, user, req.request_id, req.continues)
     address = _address(req, user)
     agent = (
         talker.Talker(state, put, address=address)
@@ -266,6 +327,16 @@ async def chat_stream(req: ChatRequest, request: Request, user=Depends(chat_guar
             state.finished.set()
             if talker_thread and state.owner == "talker":
                 talker_thread.join(timeout=5)  # its answer must be queued before the stream ends
+            # Abandoned with nothing answered (only filler lines, at most): a merged question that
+            # continues this one may give it back.
+            quota.question_ended(user, req.request_id, state.abandoned.is_set() and state.owner is None)
+            log.info(
+                "Turn timing: first say %s, first answer to speak %s, %s after %d ms",
+                _ms(timing.get("say")),
+                _ms(timing.get("answer")),
+                "cancelled" if state.abandoned.is_set() else "done",
+                state.elapsed_ms(),
+            )
             put(None)
 
     async def body():

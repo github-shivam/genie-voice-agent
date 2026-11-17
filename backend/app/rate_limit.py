@@ -32,12 +32,25 @@ class RateLimiter:
 
     def allow(self, key: str) -> bool:
         """Count a hit and say yes, or say no (and count nothing) when the key is at its limit."""
+        return self.hit(key) is not None
+
+    def hit(self, key: str) -> float | None:
+        """Like `allow`, but returns when the hit was counted (for `refund`), or None."""
         now = self.clock()
         with self._lock:
             hits = self._current(key, now)
             if len(hits) >= self.limit:
-                return False
+                return None
             hits.append(now)
+            return now
+
+    def refund(self, key: str, at: float) -> bool:
+        """Take back the hit counted at `at`, if it is still in the window."""
+        with self._lock:
+            hits = self._hits.get(key)
+            if not hits or at not in hits:
+                return False
+            hits.remove(at)
             return True
 
     def remaining(self, key: str) -> int:
@@ -82,6 +95,19 @@ def limit_chat(request: Request) -> None:
         _chat_limiter = RateLimiter(get_settings().chat_rate_limit_per_minute)
     if not _chat_limiter.allow(_host(request)):
         raise HTTPException(429, "Too many questions. Please wait a moment and try again.")
+
+
+_turn_taking_limiter: RateLimiter | None = None
+
+
+def limit_turn_taking(request: Request) -> None:
+    """Per-IP cap for the small turn-taking model calls voice mode makes at each pause. They are
+    frequent and cheap, so they have their own budget, apart from questions and speech."""
+    global _turn_taking_limiter
+    if _turn_taking_limiter is None:
+        _turn_taking_limiter = RateLimiter(get_settings().turn_taking_rate_limit_per_minute)
+    if not _turn_taking_limiter.allow(_host(request)):
+        raise HTTPException(429, "Too many requests. Please wait a moment and try again.")
 
 
 def limit_auth(request: Request) -> None:

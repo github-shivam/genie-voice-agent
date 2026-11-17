@@ -182,6 +182,33 @@ SUBMIT_TALK_TOOL = {
     }
 }
 
+# --- Turn taking -------------------------------------------------------------------------
+# In voice mode a small model judges whether the person has finished speaking (eot.py). It only
+# returns a judgement; nothing it writes is said or shown.
+
+EOT_SYSTEM_PROMPT = """You listen to one side of a spoken conversation with a voice assistant. You get what the user has said so far in their current turn, transcribed live (punctuation may be missing or wrong), and the conversation before it. The user has just paused.
+
+Decide whether the user has finished their turn and expects a reply now, or is only pausing and will go on: for example a sentence that is grammatically unfinished, a list still being given, or a question whose subject has not been said yet. A short but complete request ("yes", "the second one", "go on") is finished.
+
+Call the end_of_turn tool with complete (true if they have finished) and confidence (how sure you are of that judgement, from 0 to 1)."""
+
+END_OF_TURN_TOOL = {
+    "toolSpec": {
+        "name": "end_of_turn",
+        "description": "Say whether the user has finished their turn.",
+        "inputSchema": {
+            "json": {
+                "type": "object",
+                "properties": {
+                    "complete": {"type": "boolean"},
+                    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                },
+                "required": ["complete", "confidence"],
+            }
+        },
+    }
+}
+
 # Used when the model is off, slow or gave something unusable. Chosen by hashing the question,
 # so a repeated question gets the same line and different questions vary.
 CANNED_ACKS = (

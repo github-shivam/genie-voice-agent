@@ -5,8 +5,10 @@ import {
   cancelAction,
   chatStream,
   confirmAction,
+  endOfTurn,
   greeting,
   logout as apiLogout,
+  newRequestId,
   onUnauthorized,
   stt,
   usage as apiUsage,
@@ -25,8 +27,10 @@ import { prefetchVoiceActivity, useVoiceActivity } from "./hooks/useVoiceActivit
 import { actionStatus } from "./actions.js";
 import { trySignOut } from "./authGate.js";
 import { hasWords, isEchoOfPlayback } from "./echo.js";
+import { CONTINUATION_WINDOW_MS, VOICE_QUEUE_SIZE, VOICE_QUEUED_CAPTION } from "./config.js";
 import { chatHistory } from "./history.js";
 import { mentionsName } from "./personalize.js";
+import { holdUtterance, mergeQuestions, routeUtterance } from "./turnTaking.js";
 import { usageLabel } from "./usage.js";
 
 let nextId = 1;
@@ -137,6 +141,12 @@ export default function App() {
   const yieldedAtRef = useRef(0); // when the person last cut Genie off
   const duckTimerRef = useRef(null); // runs from "might be talking" until confirmed or dismissed
   const utteranceStartRef = useRef(null); // when the first words of what is being said were heard
+  // The question being answered: { turn, question, userMsgId, requestId, voice, committedAt,
+  // answerAudio }. While none of its answer has been heard, more speech can be merged into it.
+  const currentTurnRef = useRef(null);
+  const heldRef = useRef([]); // said while Genie was busy: asked once the answer has finished
+  // For the timing log: { turn, sentAt, speechEndedAt, firstAudio, answerAudio }.
+  const timingRef = useRef(null);
   // Genie's own voice in a transcript is not the person. Only a clip that is playing, or ended just
   // now (echo.js ECHO_TAIL_MS), can be heard in the microphone. What counts is when the person began
   // talking: the transcript arrives later than the sound.
@@ -145,7 +155,7 @@ export default function App() {
   const scribe = useRealtimeScribe({
     // The microphone stays open for the whole conversation, so what to do with a transcript is
     // decided here, from what Genie is doing, rather than by opening or closing the mic.
-    onCommitted: (text) => {
+    onCommitted: (text, { speechEndedAt } = {}) => {
       const speaking = playingRef.current !== null;
       const heardAt = utteranceStartRef.current ?? Date.now();
       utteranceStartRef.current = null; // the next words start a new utterance
@@ -153,10 +163,36 @@ export default function App() {
       // Genie's own voice picked up while it was speaking is not a question.
       if (isEchoNow(text, heardAt)) return;
       if (speaking && !INTERRUPT) return; // tap the orb to interrupt instead
-      const justCutIn = Date.now() - yieldedAtRef.current < YIELD_WINDOW_MS;
-      if (busyRef.current && !speaking && !BARGE_IN && !justCutIn) return; // wait for the answer
-      ask(text);
+      const now = Date.now();
+      const current = currentTurnRef.current;
+      const route = routeUtterance({
+        busy: busyRef.current,
+        speaking,
+        current,
+        now,
+        windowMs: CONTINUATION_WINDOW_MS,
+        bargeIn: BARGE_IN,
+        justCutIn: now - yieldedAtRef.current < YIELD_WINDOW_MS,
+        queueSize: VOICE_QUEUE_SIZE,
+      });
+      if (route === "merge") {
+        // They paused mid-thought and went on: ask both parts as one question instead.
+        console.info(`[voice] merged a continuation ${now - current.committedAt} ms after the first part`);
+        ask(mergeQuestions(current.question, text), {
+          voice: true,
+          speechEndedAt,
+          continues: current.requestId,
+          replaces: current.userMsgId,
+        });
+      } else if (route === "queue") {
+        heldRef.current = holdUtterance(heldRef.current, text, VOICE_QUEUE_SIZE);
+        console.info("[voice] heard while busy: kept to ask once the answer has finished");
+        setVoiceNotice(VOICE_QUEUED_CAPTION);
+      } else if (route === "ask") {
+        ask(text, { voice: true, speechEndedAt });
+      }
     },
+    predictEndOfTurn: (text, signal) => endOfTurn(text, chatHistory(messagesRef.current), signal),
     onFallback: () => {
       // Realtime input cannot start: record and upload instead (see `batchMode`).
       batchModeRef.current = true;
@@ -286,8 +322,31 @@ export default function App() {
     speech.playNow(answerItem(id, text, cachedUrl, cachedSpoken));
   // Queue the real answer behind a talker line that is still being spoken. Late talker lines
   // that have not started are dropped, and an earlier version of the answer is replaced.
-  const speakAnswer = (id, text) =>
-    speech.enqueue(answerItem(id, text), { replace: true, drop: "talker" });
+  // `turn` is the question it answers, for merging and the timing log.
+  const speakAnswer = (id, text, turn) =>
+    speech.enqueue(
+      { ...answerItem(id, text), onStart: turn ? () => audible(turn, "answer") : undefined },
+      { replace: true, drop: "talker" },
+    );
+
+  // A clip of question `turn` became audible. The first answer clip ends merging for that question,
+  // and the timing log says how long the person waited.
+  function audible(turn, kind) {
+    if (kind === "answer" && currentTurnRef.current?.turn === turn) currentTurnRef.current.answerAudio = true;
+    const t = timingRef.current;
+    if (!t || t.turn !== turn) return;
+    const now = Date.now();
+    const pause = t.speechEndedAt ? `; speech end → sent ${t.sentAt - t.speechEndedAt} ms` : "";
+    if (t.firstAudio === null) {
+      t.firstAudio = now;
+      console.info(`[voice] timing: sent → first audio ${now - t.sentAt} ms (${kind})${pause}`);
+    }
+    if (kind === "answer" && t.answerAudio === null) {
+      t.answerAudio = now;
+      const fromSpeech = t.speechEndedAt ? `, speech end → answer audio ${now - t.speechEndedAt} ms` : "";
+      console.info(`[voice] timing: sent → answer audio ${now - t.sentAt} ms${fromSpeech}`);
+    }
+  }
 
   // The answer being spoken right now, if the clip is one (not a filler line), or null.
   const speakingAnswerId = () => {
@@ -306,19 +365,39 @@ export default function App() {
     return cut;
   }
 
-  async function ask(question) {
+  // Ask `question`. Options, for voice turns:
+  //   voice: it was spoken (only spoken questions can have more speech merged into them)
+  //   speechEndedAt: about when the person stopped talking, for the timing log
+  //   continues, replaces: it is a merge; the request id and the user message of the question it
+  //     replaces, which are abandoned and removed
+  async function ask(question, { voice = false, speechEndedAt = null, continues = null, replaces = null } = {}) {
     const cutId = speakingAnswerId();
-    const history = chatHistory(messagesRef.current, cutId); // before this question is added
+    // Before this question is added; a question being replaced by this one is not history.
+    const earlier = replaces === null ? messagesRef.current : messagesRef.current.filter((m) => m.id !== replaces);
+    const history = chatHistory(earlier, cutId);
     setVoiceNotice("");
     interruptSpeech(); // a new question ends whatever was still being said
     yieldedAtRef.current = 0; // this is the question they cut in with; the next one waits its turn
     abortChatRef.current?.abort(); // and replaces one that is still being answered
+    if (replaces !== null) setMessages((ms) => ms.filter((m) => m.id !== replaces));
     const controller = new AbortController();
     abortChatRef.current = controller;
     const myTurn = ++turnRef.current;
     const sinceName = sinceNameRef.current;
+    const requestId = newRequestId();
     let saidName = false; // Genie spoke the person's name during this turn
-    add({ role: "user", text: question });
+    const userMsgId = add({ role: "user", text: question });
+    const sentAt = Date.now();
+    currentTurnRef.current = {
+      turn: myTurn,
+      question,
+      userMsgId,
+      requestId,
+      voice,
+      committedAt: sentAt,
+      answerAudio: false,
+    };
+    timingRef.current = { turn: myTurn, sentAt, speechEndedAt, firstAudio: null, answerAudio: null };
     setStatus("Thinking…");
     setStreaming(true);
     let id = null; // the assistant message, created when the first piece of the answer arrives
@@ -338,13 +417,15 @@ export default function App() {
         signal: controller.signal,
         sinceName,
         localHour: new Date().getHours(),
+        requestId,
+        continues,
         // The talking agent: a short line to say while the answer is being prepared. It is
         // spoken and shown as a caption, but is not a chat message.
         onSay: (kind, line) => {
           if (!voiceOpenRef.current) return;
           if (kind === "chat") spokenStarted = line; // small talk: this is the whole reply
           if (mentionsName(line, userRef.current?.name)) saidName = true;
-          speech.enqueue({ id: "talker", text: line, kind: "talker" });
+          speech.enqueue({ id: "talker", text: line, kind: "talker", onStart: () => audible(myTurn, "talker") });
         },
         // The answer's speech starts here, while the written answer is still arriving.
         onSpoken: (spoken) => {
@@ -352,7 +433,7 @@ export default function App() {
           patch(mid, { spoken });
           if (!shouldSpeak()) return;
           spokenStarted = spoken;
-          speakAnswer(mid, spoken);
+          speakAnswer(mid, spoken, myTurn);
         },
         // Sentence streaming: each finished sentence is spoken as it arrives, one after another and
         // never cutting the one before it off. Only the first sentence drops waiting filler lines.
@@ -364,7 +445,11 @@ export default function App() {
           if (!shouldSpeak()) return;
           spokenStarted = spoken;
           // Each part is its own clip, so none of them is kept as the message's replayable audio.
-          const clip = { ...answerItem(mid, sentence), onCached: undefined };
+          const clip = {
+            ...answerItem(mid, sentence),
+            onCached: undefined,
+            onStart: () => audible(myTurn, "answer"),
+          };
           speech.enqueue(clip, spokenParts.length === 1 ? { drop: "talker" } : {});
         },
         onAnswer: (piece) => {
@@ -395,7 +480,7 @@ export default function App() {
       if (id === null) id = add({ role: "assistant", ...final });
       else patch(id, final);
       // Answers that were not streamed, or whose spoken text changed, are spoken now.
-      if (shouldSpeak() && spokenStarted !== res.spoken) speakAnswer(id, res.spoken);
+      if (shouldSpeak() && spokenStarted !== res.spoken) speakAnswer(id, res.spoken, myTurn);
     } catch (e) {
       const superseded = turnRef.current !== myTurn;
       if (!superseded) speech.stop(); // a newer question owns the audio and the status
@@ -583,6 +668,7 @@ export default function App() {
 
   async function closeVoice() {
     voiceOpenRef.current = false;
+    heldRef.current = [];
     endDuck(false);
     batchModeRef.current = false;
     setBatchMode(false);
@@ -626,6 +712,14 @@ export default function App() {
   busyRef.current = working;
   const speakingNow = playingId !== null;
   const batchWait = batchMode && (speakingNow || working);
+
+  // Something said while Genie was busy is asked as soon as the answer has finished playing.
+  useEffect(() => {
+    if (working || speakingNow || !heldRef.current.length) return;
+    const [next, ...rest] = heldRef.current;
+    heldRef.current = rest;
+    if (voiceOpenRef.current) ask(next, { voice: true });
+  }, [working, speakingNow]);
   useEffect(() => {
     if (!voiceOpen || voiceHold || voiceGreeting) return;
     if (scribe.listening || recorder.recording || batchWait) return;
@@ -733,7 +827,7 @@ export default function App() {
     phase === "speaking"
       ? INTERRUPT && hasWords(scribe.partial) && !isEchoNow(scribe.partial)
       : phase === "thinking"
-        ? BARGE_IN
+        ? BARGE_IN || CONTINUATION_WINDOW_MS > 0 || VOICE_QUEUE_SIZE > 0
         : phase === "listening";
   const userLine = (hearing && scribe.partial) || (phase === "listening" ? "" : lastUser?.text || "");
   // While Genie speaks the caption is the clip being played (a filler line, then the answer).
