@@ -459,6 +459,10 @@ def test_chat_rejects_out_of_range_personalization_fields(client, body):
 
 
 def test_a_signed_in_voice_turn_says_a_named_acknowledgement(client, monkeypatch):
+    from app.config import Settings
+
+    # The acknowledgement right away, as soon as it is ready (TALKER_ACK_AFTER_MS=0).
+    monkeypatch.setattr(talker, "get_settings", lambda: Settings(_env_file=None, talker_ack_after_ms=0))
     monkeypatch.setattr(
         talker, "classify_turn", lambda q, p, name="": TalkerTurn("question", f"Okay {name}, checking." if name else "Sure.")
     )

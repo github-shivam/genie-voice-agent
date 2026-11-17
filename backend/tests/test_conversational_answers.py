@@ -72,7 +72,7 @@ def test_the_follow_up_is_added_only_when_it_passes_and_fits(monkeypatch, offer,
 
 
 def test_without_the_setting_the_model_is_not_asked_for_a_follow_up(monkeypatch):
-    _settings(monkeypatch)
+    _settings(monkeypatch, spoken_follow_up_enabled=False)
     client = FakeStreamingClient({"found": True, "spoken": "It works.", "answer": "A."})
     monkeypatch.setattr(llm, "_client", lambda: client)
     sent = {}

@@ -223,6 +223,7 @@ def test_an_answer_that_arrives_before_the_gate_drops_the_acknowledgement(monkey
 
 def test_with_the_gate_at_zero_the_acknowledgement_does_not_wait(agent, monkeypatch):
     t, _, events, _ = agent
+    _talker_settings(monkeypatch, talker_ack_after_ms=0)
     _classify(monkeypatch, TalkerTurn("question", "Sure."))
     started = time.monotonic()
     t.run("q", None)
@@ -498,6 +499,8 @@ def _slow_worker(monkeypatch, delay=0.3, notify=None):
 
 
 def test_voice_turn_says_an_acknowledgement_before_the_answer(monkeypatch):
+    # The acknowledgement right away, as soon as it is ready (TALKER_ACK_AFTER_MS=0).
+    monkeypatch.setattr(talker, "get_settings", lambda: Settings(_env_file=None, talker_ack_after_ms=0))
     _classify(monkeypatch, TalkerTurn("question", "Sure, checking."))
     _slow_worker(monkeypatch)
     events = _lines(_post({"message": "what is stt?", "voice": True}))
@@ -565,6 +568,8 @@ def test_a_broken_talker_does_not_affect_the_answer(monkeypatch):
 
 
 def test_progress_from_the_worker_is_narrated_on_a_long_wait(monkeypatch):
+    # The acknowledgement right away, as soon as it is ready (TALKER_ACK_AFTER_MS=0).
+    monkeypatch.setattr(talker, "get_settings", lambda: Settings(_env_file=None, talker_ack_after_ms=0))
     monkeypatch.setattr(talker, "MIN_GAP_SECS", 0.0)
     _classify(monkeypatch, TalkerTurn("question", "Sure."))
     _slow_worker(monkeypatch, notify=["drafting"])

@@ -85,7 +85,7 @@ def _talker(address):
 
 
 def test_without_the_setting_the_prompt_and_tool_are_unchanged(monkeypatch):
-    _settings(monkeypatch)
+    _settings(monkeypatch, talker_replies_enabled=False)
     fake = FakeTalkModel({"category": "greeting", "reply": "Hey there, lovely to hear from you!"})
     monkeypatch.setattr(talker, "_client", lambda: fake)
     assert talker.classify_turn("hello") == TalkerTurn("greeting", "", "")
@@ -157,7 +157,7 @@ def test_a_reply_is_ignored_when_the_setting_is_off(monkeypatch):
 
 
 def test_the_agent_gets_the_capability_list_only_with_the_setting(monkeypatch, agent_script):
-    _settings(monkeypatch)
+    _settings(monkeypatch, respond_capabilities_enabled=False)
     fake = agent_script(("respond", {"reason": "cannot_do", "answer": "No.", "spoken": "No."}))
     agent.run("who won the world cup?")
     assert "What Genie can do" not in fake.text()
