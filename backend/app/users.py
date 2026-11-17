@@ -1,12 +1,17 @@
 """Accounts: a username, the name Genie should call the person, and a hashed password.
 
-Stored in a local SQLite file. Passwords are hashed with scrypt from the standard library, so
-there is nothing extra to install. There is no email, so there is no password reset.
+There is no sign-up. Exactly two accounts can be used, both set in config: the owner and the
+tester (OWNER_* and TESTER_* in backend/.env). `sync_accounts` writes them into a local SQLite
+file when the backend starts. Rows for any other username (accounts from before sign-up was
+removed) are left in the file but can no longer sign in.
+
+Passwords are hashed with scrypt from the standard library, so there is nothing extra to install.
 """
 
 import base64
 import hashlib
 import hmac
+import logging
 import re
 import secrets
 import sqlite3
@@ -16,9 +21,14 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
-from .config import get_settings
+from .config import Settings, get_settings
+
+log = logging.getLogger("voice_ai_genie")
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+OWNER = "owner"
+TESTER = "tester"
 
 MIN_PASSWORD = 8
 MAX_PASSWORD = 128
@@ -30,8 +40,9 @@ _NAME_RE = re.compile(r"^[^\W\d_](?:[^\W\d_]|[ '’.\-]){0,39}$")
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,29}$")
 
 
-class UsernameTaken(Exception):
-    pass
+class AccountConfigError(ValueError):
+    """The OWNER_* or TESTER_* settings are not usable. The message names the setting, never the
+    password."""
 
 
 @dataclass
@@ -42,6 +53,19 @@ class User:
     # Random per account and carried in the login cookie, so a cookie only fits the account it was
     # issued for: a recreated database gives a new account with a reused id a different key.
     session_key: str = field(default="", repr=False)
+    # OWNER or TESTER while the username is one of the configured accounts, otherwise None (and
+    # then the account may not sign in).
+    role: str | None = None
+
+
+@dataclass(frozen=True)
+class AccountSpec:
+    """One configured account, already checked."""
+
+    role: str
+    username: str
+    name: str
+    password: str = field(repr=False)
 
 
 def clean_name(value: str) -> str:
@@ -73,6 +97,118 @@ def check_password(value: str) -> str:
     return value
 
 
+# --- the configured accounts --------------------------------------------------------------
+
+
+def _raw_accounts(s: Settings) -> list[tuple[str, str, str, str, str]]:
+    """(role, settings prefix, username, name, password) for each account, as configured."""
+    return [
+        (OWNER, "OWNER", s.owner_username.strip(), s.owner_name, s.owner_password),
+        (TESTER, "TESTER", s.tester_username.strip(), s.tester_name, s.tester_password),
+    ]
+
+
+def _roles(s: Settings) -> dict[str, str]:
+    """Lower-case username -> role, for the accounts that have both a username and a password."""
+    return {
+        username.lower(): role
+        for role, _, username, _, password in _raw_accounts(s)
+        if username and password
+    }
+
+
+def role_of(username: str, settings: Settings | None = None) -> str | None:
+    """OWNER, TESTER, or None for a username that is not one of the configured accounts."""
+    return _roles(settings or get_settings()).get(username.strip().lower())
+
+
+def configured_accounts(settings: Settings | None = None) -> list[AccountSpec]:
+    """The accounts to create, checked. One with an empty username or password is left out.
+    Raises AccountConfigError for a bad username, name or password, or one username used twice."""
+    s = settings or get_settings()
+    specs: list[AccountSpec] = []
+    for role, prefix, username, name, password in _raw_accounts(s):
+        if not username or not password:
+            continue
+        try:
+            username = clean_username(username)
+        except ValueError as e:
+            raise AccountConfigError(f"{prefix}_USERNAME: {e}") from None
+        try:
+            name = clean_name(name)
+        except ValueError as e:
+            raise AccountConfigError(f"{prefix}_NAME: {e}") from None
+        try:
+            check_password(password)
+        except ValueError as e:
+            raise AccountConfigError(f"{prefix}_PASSWORD: {e}") from None
+        specs.append(AccountSpec(role, username, name, password))
+    if len({spec.username.lower() for spec in specs}) < len(specs):
+        raise AccountConfigError("OWNER_USERNAME and TESTER_USERNAME must be different.")
+    return specs
+
+
+def sync_accounts(settings: Settings | None = None) -> list[User]:
+    """Make the database hold the configured accounts: add a missing one, and bring an existing
+    one's username spelling, name and password up to date. A changed password also gives the
+    account a new session key, so every login made with the old one ends. Run at startup."""
+    s = settings or get_settings()
+    specs = configured_accounts(s)
+    configured = {spec.role for spec in specs}
+    for role, prefix, *_ in _raw_accounts(s):
+        if role not in configured:
+            log.warning(
+                "%s_USERNAME or %s_PASSWORD is not set, so there is no %s account.",
+                prefix,
+                prefix,
+                role,
+            )
+    synced: list[User] = []
+    with closing(_connect()) as conn:
+        for spec in specs:
+            row = conn.execute(
+                "SELECT id, username, name, password_hash, session_key FROM users "
+                "WHERE username = ?",
+                (spec.username,),
+            ).fetchone()
+            with conn:
+                if row is None:
+                    user_id = _insert(conn, spec.username, spec.name, spec.password)
+                    log.info("Created the %s account.", spec.role)
+                else:
+                    user_id = row["id"]
+                    _update(conn, row, spec)
+            synced.append(_user(_select(conn, user_id), s))
+    return synced
+
+
+def _insert(conn: sqlite3.Connection, username: str, name: str, password: str) -> int:
+    created = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    cur = conn.execute(
+        "INSERT INTO users (username, name, password_hash, created_at, session_key) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (username, name, hash_password(password), created, secrets.token_hex(16)),
+    )
+    return cur.lastrowid
+
+
+def _update(conn: sqlite3.Connection, row: sqlite3.Row, spec: AccountSpec) -> None:
+    if row["username"] != spec.username or row["name"] != spec.name:
+        conn.execute(
+            "UPDATE users SET username = ?, name = ? WHERE id = ?",
+            (spec.username, spec.name, row["id"]),
+        )
+    if not verify_password(spec.password, row["password_hash"]):
+        conn.execute(
+            "UPDATE users SET password_hash = ?, session_key = ? WHERE id = ?",
+            (hash_password(spec.password), secrets.token_hex(16), row["id"]),
+        )
+        log.info("The %s account's password changed, so its old logins have ended.", spec.role)
+
+
+# --- passwords ----------------------------------------------------------------------------
+
+
 def _b64(raw: bytes) -> str:
     return base64.b64encode(raw).decode()
 
@@ -102,6 +238,9 @@ def verify_password(password: str, stored: str) -> bool:
 @lru_cache
 def _dummy_hash() -> str:
     return hash_password("not a real password")
+
+
+# --- storage ------------------------------------------------------------------------------
 
 
 def _path() -> Path:
@@ -144,37 +283,34 @@ def _add_session_keys(conn: sqlite3.Connection) -> None:
             raise
 
 
-def _user(row: sqlite3.Row) -> User:
+def _select(conn: sqlite3.Connection, user_id: int) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT id, username, name, session_key FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
+
+
+def _user(row: sqlite3.Row, settings: Settings | None = None) -> User:
     return User(
-        id=row["id"], username=row["username"], name=row["name"], session_key=row["session_key"]
+        id=row["id"],
+        username=row["username"],
+        name=row["name"],
+        session_key=row["session_key"],
+        role=role_of(row["username"], settings),
     )
 
 
-def create_user(username: str, name: str, password: str) -> User:
-    """Add an account. The inputs must already have been cleaned. Raises UsernameTaken."""
-    created = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    key = secrets.token_hex(16)
-    with closing(_connect()) as conn:
-        try:
-            with conn:
-                cur = conn.execute(
-                    "INSERT INTO users (username, name, password_hash, created_at, session_key) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (username, name, hash_password(password), created, key),
-                )
-        except sqlite3.IntegrityError as e:
-            raise UsernameTaken(username) from e
-        return User(id=cur.lastrowid, username=username, name=name, session_key=key)
-
-
 def authenticate(username: str, password: str) -> User | None:
-    """The user if the password is right. An unknown username costs the same time as a wrong
-    password, so the response does not show which usernames exist."""
-    with closing(_connect()) as conn:
-        row = conn.execute(
-            "SELECT id, username, name, password_hash, session_key FROM users WHERE username = ?",
-            (username.strip(),),
-        ).fetchone()
+    """The user if it is one of the configured accounts and the password is right. Any other
+    username costs the same time as a wrong password, so the response does not show which
+    usernames exist."""
+    row = None
+    if role_of(username) is not None:
+        with closing(_connect()) as conn:
+            row = conn.execute(
+                "SELECT id, username, name, password_hash, session_key FROM users "
+                "WHERE username = ?",
+                (username.strip(),),
+            ).fetchone()
     if row is None:
         verify_password(password, _dummy_hash())
         return None
@@ -191,8 +327,8 @@ def rotate_session_key(user_id: int) -> None:
 
 
 def get_user(user_id: int) -> User | None:
+    """The stored account, whatever its username. Its `role` is None when it is not one of the
+    configured accounts."""
     with closing(_connect()) as conn:
-        row = conn.execute(
-            "SELECT id, username, name, session_key FROM users WHERE id = ?", (user_id,)
-        ).fetchone()
+        row = _select(conn, user_id)
     return _user(row) if row else None

@@ -21,7 +21,7 @@ class ChatRequest(BaseModel):
     # and narrate long waits (only on /api/chat/stream).
     voice: bool = False
     # For personalization: questions asked since Genie last used the person's name (the client
-    # counts; a guest has no name so it does not matter), and the browser's local hour, which
+    # counts), and the browser's local hour, which
     # decides "good morning" or "good evening".
     since_name: int = Field(default=99, ge=0, le=999)
     local_hour: int | None = Field(default=None, ge=0, le=23)
@@ -119,15 +119,8 @@ class NoteCreate(BaseModel):
     by: str = Field(default="genie.ui", min_length=1, max_length=60)
 
 
-class SignupRequest(BaseModel):
-    # Length caps only stop huge inputs; the real rules (and their messages) are in users.py.
-    name: str = Field(max_length=200)
-    username: str = Field(max_length=100)
-    password: str = Field(max_length=256)
-    confirm_password: str = Field(max_length=256)
-
-
 class LoginRequest(BaseModel):
+    # Length caps only stop huge inputs.
     username: str = Field(max_length=100)
     password: str = Field(max_length=256)
 
@@ -137,9 +130,13 @@ class UserOut(BaseModel):
     username: str
 
 
-class AuthConfigResponse(BaseModel):
-    # True when AUTH_REQUIRED is on: the page must start at the sign-in card and offer no guest option.
-    required: bool
+class UsageOut(BaseModel):
+    # All null for the owner, who has no limit. For the tester: questions allowed per hour, how
+    # many are left in the last 60 minutes, and the seconds until the next one frees up (null
+    # while none are used).
+    limit: int | None = None
+    remaining: int | None = None
+    resets_in_secs: int | None = None
 
 
 class GreetingResponse(BaseModel):

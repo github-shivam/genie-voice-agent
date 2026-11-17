@@ -471,15 +471,9 @@ summary { cursor: pointer; }
 }
 
 .header-actions { display: flex; align-items: center; gap: 14px; }
-button.link {
-  background: none;
-  border: none;
-  color: var(--accent);
-  cursor: pointer;
-  font: inherit;
-  font-size: 0.875rem;
-  padding: 0;
-}
+/* The tester's question counter. */
+.usage { font-size: 0.8rem; color: var(--muted); white-space: nowrap; }
+.usage-out { color: var(--error-text); }
 
 .admin { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .admin-bar {
@@ -570,7 +564,7 @@ button.link {
   .bubble { max-width: 94%; }
 }
 
-/* ---- Sign in / sign up -------------------------------------------------------------------- */
+/* ---- Sign in ------------------------------------------------------------------------------ */
 
 .auth {
   --c1: #6366f1;
@@ -600,39 +594,6 @@ button.link {
 }
 .auth-card h1 { margin: 0 0 4px; font-size: 1.5rem; text-align: center; }
 .auth-sub { margin: 0 0 18px; text-align: center; font-size: 0.92rem; opacity: 0.72; }
-.auth-close {
-  position: absolute;
-  top: 12px;
-  right: 14px;
-  border: 0;
-  background: none;
-  color: inherit;
-  font-size: 1rem;
-  opacity: 0.6;
-  cursor: pointer;
-}
-.auth-close:hover { opacity: 1; }
-
-.auth-tabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  margin-bottom: 16px;
-  padding: 4px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-}
-.auth-tabs button {
-  padding: 8px;
-  border: 0;
-  border-radius: 999px;
-  background: none;
-  color: inherit;
-  font: inherit;
-  opacity: 0.7;
-  cursor: pointer;
-}
-.auth-tabs button[aria-selected="true"] { background: #fff; color: #12131f; font-weight: 600; opacity: 1; }
-
 .auth-field { margin-bottom: 12px; }
 .auth-field label { display: block; margin-bottom: 4px; font-size: 0.8rem; opacity: 0.82; }
 .auth-field input {
@@ -685,18 +646,6 @@ button.link {
   cursor: pointer;
 }
 .auth-submit:disabled { opacity: 0.6; cursor: default; }
-.auth-guest {
-  display: block;
-  margin: 14px auto 0;
-  padding: 4px 8px;
-  border: 0;
-  background: none;
-  color: #c7d2fe;
-  font: inherit;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
 .auth-note { margin: 10px 0 0; text-align: center; font-size: 0.76rem; opacity: 0.55; }
 
 /* ---- Account menu (header) ---------------------------------------------------------------- */

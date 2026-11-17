@@ -11,6 +11,8 @@ from app.prompts import CHAT_REPLIES
 from app.schemas import ChatResponse
 from app.talker import Talker, TalkerTurn
 
+from .helpers import login
+
 # --- time of day ---------------------------------------------------------------------------
 
 
@@ -387,22 +389,16 @@ def test_the_second_waiting_line_may_thank_the_person_by_name(monkeypatch):
 
 @pytest.fixture
 def client(accounts):
-    return TestClient(main.app)
+    """Signed in as the owner, whom Genie calls Shivam."""
+    client = TestClient(main.app)
+    login(client)
+    return client
 
 
-def _sign_up(client, name="Shivam"):
-    res = client.post(
-        "/api/auth/signup",
-        json={"name": name, "username": "shivam", "password": "a-long-password", "confirm_password": "a-long-password"},
-    )
-    assert res.status_code == 200
-
-
-def test_greeting_route_for_a_guest_and_a_signed_in_user(client):
+def test_greeting_route_uses_the_signed_in_name(client):
     assert client.get("/api/greeting", params={"hour": 9}).json() == {
-        "text": "Good morning. What can I help you with?"
+        "text": "Good morning, Shivam. What can I help you with?"
     }
-    _sign_up(client)
     assert client.get("/api/greeting", params={"hour": 15}).json() == {
         "text": "Good afternoon, Shivam. What can I help you with?"
     }
@@ -418,8 +414,8 @@ def test_greeting_rejects_a_bad_hour(client, hour):
     assert client.get("/api/greeting", params={"hour": hour}).status_code == 422
 
 
-def test_greeting_needs_sign_in_when_it_is_required(client, accounts):
-    accounts.auth_required = True
+def test_greeting_needs_sign_in(client):
+    client.post("/api/auth/logout")
     assert client.get("/api/greeting").status_code == 401
 
 
@@ -438,17 +434,9 @@ def _capture(monkeypatch):
 @pytest.mark.parametrize("path", ["/api/chat", "/api/chat/stream"])
 def test_chat_routes_give_the_pipeline_the_name_the_hour_and_the_cooldown(client, monkeypatch, path):
     seen = _capture(monkeypatch)
-    _sign_up(client)
     body = {"message": "hi", "since_name": 4, "local_hour": 21}
     assert client.post(path, json=body).status_code == 200
     assert seen == {"name": "Shivam", "since": 4, "hour": 21}
-
-
-@pytest.mark.parametrize("path", ["/api/chat", "/api/chat/stream"])
-def test_a_guest_has_no_name_in_the_pipeline(client, monkeypatch, path):
-    seen = _capture(monkeypatch)
-    assert client.post(path, json={"message": "hi", "local_hour": 8}).status_code == 200
-    assert seen["name"] == "" and seen["since"] == 99
 
 
 @pytest.mark.parametrize("body", [{"since_name": -1}, {"since_name": 1000}, {"local_hour": 24}, {"local_hour": -1}])
@@ -457,7 +445,6 @@ def test_chat_rejects_out_of_range_personalization_fields(client, body):
 
 
 def test_a_signed_in_voice_turn_says_a_named_acknowledgement(client, monkeypatch):
-    _sign_up(client)
     monkeypatch.setattr(
         talker, "classify_turn", lambda q, p, name="": TalkerTurn("question", f"Okay {name}, checking." if name else "Sure.")
     )
@@ -476,10 +463,3 @@ def test_a_signed_in_voice_turn_says_a_named_acknowledgement(client, monkeypatch
 
     res = client.post("/api/chat/stream", json={"message": "what is stt?", "voice": True, "since_name": 1})
     assert json.loads(res.text.splitlines()[0])["text"] == "Sure."
-
-
-def test_a_named_guest_equivalent_is_not_possible_a_guest_cannot_be_called_by_name(client, monkeypatch):
-    monkeypatch.setattr(talker, "classify_turn", lambda q, p, name="": TalkerTurn("greeting"))
-    res = client.post("/api/chat/stream", json={"message": "hello", "voice": True, "local_hour": 10})
-    events = [json.loads(line) for line in res.text.splitlines()]
-    assert events[0]["text"].startswith("Good morning! Ask me about voice AI")

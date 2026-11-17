@@ -1,23 +1,10 @@
 import { useState } from "react";
-import { login, signup } from "../api.js";
+import { login } from "../api.js";
 
-const USERNAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{2,29}$/;
-
-// Same rules as the backend (users.py), so mistakes are caught before the request.
-function check(mode, f) {
+function check(f) {
   const errors = {};
-  if (mode === "signup") {
-    const name = f.name.trim().replace(/\s+/g, " ");
-    if (!name) errors.name = "Tell Genie what to call you.";
-    else if (name.length > 40 || !/^[\p{L}][\p{L} '’.-]*$/u.test(name))
-      errors.name = "Use letters only, up to 40 (spaces, apostrophes, hyphens and dots are fine).";
-  }
-  if (mode === "signup" && !USERNAME_RE.test(f.username.trim()))
-    errors.username = "3 to 30 characters: letters, digits, dots, hyphens or underscores.";
-  if (mode === "login" && !f.username.trim()) errors.username = "Enter your username.";
-  if (mode === "signup" && f.password.length < 8) errors.password = "Use at least 8 characters.";
-  if (mode === "login" && !f.password) errors.password = "Enter your password.";
-  if (mode === "signup" && f.confirm !== f.password) errors.confirm = "The passwords do not match.";
+  if (!f.username.trim()) errors.username = "Enter your username.";
+  if (!f.password) errors.password = "Enter your password.";
   return errors;
 }
 
@@ -35,12 +22,10 @@ function Field({ id, label, error, children }) {
   );
 }
 
-// Log in, sign up, or carry on as a guest. `onClose` is given when the person came here from the
-// chat (so there is somewhere to go back to); the first-visit screen has none. `onGuest` is left out
-// when the backend requires sign-in, and then there is no guest button.
-export default function AuthScreen({ onSignedIn, onGuest, onClose }) {
-  const [mode, setMode] = useState("signup"); // "signup" or "login"
-  const [fields, setFields] = useState({ name: "", username: "", password: "", confirm: "" });
+// The sign-in card, shown whenever nobody is signed in. There is no sign-up and no guest use: the
+// username and password are given out by the owner.
+export default function AuthScreen({ onSignedIn }) {
+  const [fields, setFields] = useState({ username: "", password: "" });
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -57,30 +42,16 @@ export default function AuthScreen({ onSignedIn, onGuest, onClose }) {
     ...extra,
   });
 
-  function switchMode(next) {
-    setMode(next);
-    setErrors({});
-    setFormError("");
-  }
-
   async function submit(e) {
     e.preventDefault();
-    const found = check(mode, fields);
+    const found = check(fields);
     setErrors(found);
     setFormError("");
     if (Object.keys(found).length) return;
     setBusy(true);
     let user;
     try {
-      user =
-        mode === "signup"
-          ? await signup({
-              name: fields.name.trim(),
-              username: fields.username.trim(),
-              password: fields.password,
-              confirm_password: fields.confirm,
-            })
-          : await login({ username: fields.username.trim(), password: fields.password });
+      user = await login({ username: fields.username.trim(), password: fields.password });
     } catch (err) {
       setFormError(err.message);
       setBusy(false);
@@ -98,8 +69,6 @@ export default function AuthScreen({ onSignedIn, onGuest, onClose }) {
     }
   }
 
-  const signingUp = mode === "signup";
-
   return (
     <div className="auth" role="dialog" aria-modal="true" aria-labelledby="auth-title">
       <div className="voice-bg" aria-hidden="true">
@@ -109,33 +78,10 @@ export default function AuthScreen({ onSignedIn, onGuest, onClose }) {
       </div>
 
       <div className="auth-card">
-        {onClose && (
-          <button type="button" className="auth-close" onClick={onClose} aria-label="Close">
-            ✕
-          </button>
-        )}
         <h1 id="auth-title">Voice AI Genie</h1>
-        <p className="auth-sub">
-          {signingUp
-            ? "Create an account to get started."
-            : "Welcome back. Log in to pick up where you left off."}
-        </p>
-
-        <div className="auth-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={signingUp} onClick={() => switchMode("signup")}>
-            Sign up
-          </button>
-          <button type="button" role="tab" aria-selected={!signingUp} onClick={() => switchMode("login")}>
-            Log in
-          </button>
-        </div>
+        <p className="auth-sub">Log in to use Genie.</p>
 
         <form onSubmit={submit} noValidate>
-          {signingUp && (
-            <Field id="auth-name" label="What should Genie call you?" error={errors.name}>
-              <input {...input("auth-name", "name", { autoComplete: "given-name", maxLength: 60, autoFocus: true })} />
-            </Field>
-          )}
           <Field id="auth-username" label="Username" error={errors.username}>
             <input
               {...input("auth-username", "username", {
@@ -143,7 +89,7 @@ export default function AuthScreen({ onSignedIn, onGuest, onClose }) {
                 maxLength: 30,
                 autoCapitalize: "none",
                 spellCheck: false,
-                autoFocus: !signingUp,
+                autoFocus: true,
               })}
             />
           </Field>
@@ -152,7 +98,7 @@ export default function AuthScreen({ onSignedIn, onGuest, onClose }) {
               <input
                 {...input("auth-password", "password", {
                   type: showPassword ? "text" : "password",
-                  autoComplete: signingUp ? "new-password" : "current-password",
+                  autoComplete: "current-password",
                   maxLength: 128,
                 })}
               />
@@ -166,17 +112,6 @@ export default function AuthScreen({ onSignedIn, onGuest, onClose }) {
               </button>
             </div>
           </Field>
-          {signingUp && (
-            <Field id="auth-confirm" label="Confirm password" error={errors.confirm}>
-              <input
-                {...input("auth-confirm", "confirm", {
-                  type: showPassword ? "text" : "password",
-                  autoComplete: "new-password",
-                  maxLength: 128,
-                })}
-              />
-            </Field>
-          )}
 
           {formError && (
             <div className="auth-banner" role="alert">
@@ -185,22 +120,11 @@ export default function AuthScreen({ onSignedIn, onGuest, onClose }) {
           )}
 
           <button type="submit" className="auth-submit" disabled={busy}>
-            {busy ? "One moment…" : signingUp ? "Create account" : "Log in"}
+            {busy ? "One moment…" : "Log in"}
           </button>
         </form>
 
-        {onGuest && (
-          <button type="button" className="auth-guest" onClick={onGuest} disabled={busy}>
-            Continue as guest
-          </button>
-        )}
-        <p className="auth-note">
-          {signingUp
-            ? "There is no email, so a forgotten password can't be reset. Pick one you'll remember."
-            : onGuest
-              ? "Guests can use everything; Genie just won't know their name."
-              : "Log in to use Genie."}
-        </p>
+        <p className="auth-note">Use the username and password you were given.</p>
       </div>
     </div>
   );

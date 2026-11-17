@@ -11,6 +11,8 @@ import httpx
 from app import main
 from app.schemas import ChatResponse
 
+from .helpers import OWNER
+
 ANSWER = ChatResponse(answer="a", spoken="s", grounded=False, sources=[])
 
 
@@ -61,6 +63,11 @@ def test_slow_questions_do_not_hold_up_sign_in(monkeypatch, accounts):
     async def scenario():
         anyio.to_thread.current_default_thread_limiter().total_tokens = 2
         async with _client() as client:
+            signed_in = await client.post(
+                "/api/auth/login",
+                json={"username": OWNER["username"], "password": OWNER["password"]},
+            )
+            assert signed_in.status_code == 200
             chats = [
                 asyncio.create_task(client.post("/api/chat", json={"message": "hi"}))
                 for _ in range(3)

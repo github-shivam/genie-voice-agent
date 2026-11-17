@@ -2,9 +2,9 @@
 
 What it writes is what Genie reports as fact, so every route except /status refuses unless the
 setting is on, the source is DynamoDB, the request comes from this machine, and the person is
-signed in to an account listed in INCIDENT_ADMIN_USERS. Anyone who can reach the page can sign up,
-and behind a reverse proxy on the same machine every visitor looks local, so neither the address
-check nor sign-in alone keeps anyone out: the allowlist does.
+signed in to the owner account. Behind a reverse proxy on the same machine every visitor looks
+local, so the address check alone keeps nobody out, and the tester can sign in too: being the
+owner is what decides.
 """
 
 import logging
@@ -12,6 +12,7 @@ import logging
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 
+from . import users
 from .auth import optional_user
 from .config import get_settings
 from .incident_admin import IncidentNotFound, get_editor
@@ -34,11 +35,6 @@ NUMBER = Path(pattern=r"^INC\d{7}$", description="Incident number, e.g. INC00100
 router = APIRouter(prefix="/api/admin")
 
 
-def admin_usernames(raw: str) -> set[str]:
-    """INCIDENT_ADMIN_USERS as a set of lower-case usernames (usernames ignore case)."""
-    return {name.strip().lower() for name in raw.split(",") if name.strip()}
-
-
 def _unavailable(request: Request) -> str:
     """Why the editor cannot be used for this request, or "" if it can."""
     s = get_settings()
@@ -51,8 +47,8 @@ def _unavailable(request: Request) -> str:
     user = optional_user(request)
     if user is None:
         return "Sign in to edit incidents."
-    if user.username.lower() not in admin_usernames(s.incident_admin_users):
-        return "This account may not edit incidents. Its username must be in INCIDENT_ADMIN_USERS."
+    if user.role != users.OWNER:
+        return "Only the owner account may edit incidents."
     return ""
 
 

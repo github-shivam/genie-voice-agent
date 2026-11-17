@@ -4,6 +4,7 @@ import json
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from urllib.parse import quote
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -12,15 +13,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 
 from . import elevenlabs_client as eleven
-from . import llm, personalize, talker, turn
+from . import llm, personalize, talker, turn, users
 from .admin import router as admin_router
-from .auth import access_guard, current_user
+from .auth import current_user
 from .auth import router as auth_router
 from .config import get_settings
 from .conversation import conversation
 from .incident_sources import IncidentSourceError
 from .pipeline import run_chat
-from .rate_limit import limit_chat, limit_requests
+from .quota import chat_guard, speech_guard
+from .quota import router as quota_router
 from .schemas import (
     ChatRequest,
     ChatResponse,
@@ -42,7 +44,15 @@ if not log.handlers:  # uvicorn only configures its own loggers
 # compares what its microphone hears against this, not against the raw text, to spot Genie's echo.
 SPOKEN_TEXT_HEADER = "X-Spoken-Text"
 
-app = FastAPI(title="Voice AI Genie")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # The owner and tester accounts come from config; bad settings stop the backend here.
+    ready = users.sync_accounts(get_settings())
+    log.info("Accounts ready: %s", ", ".join(u.role for u in ready) or "none")
+    yield
+
+
+app = FastAPI(title="Voice AI Genie", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[get_settings().frontend_origin],
@@ -54,6 +64,7 @@ app.add_middleware(
 
 app.include_router(admin_router)
 app.include_router(auth_router)
+app.include_router(quota_router)
 
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
 
@@ -75,7 +86,7 @@ def health():
 @app.post(
     "/api/stt",
     response_model=SttResponse,
-    dependencies=[Depends(access_guard), Depends(limit_requests)],
+    dependencies=[Depends(speech_guard)],
 )
 def stt(file: UploadFile = File(...)):
     audio = file.file.read(MAX_AUDIO_BYTES + 1)
@@ -98,7 +109,7 @@ def stt(file: UploadFile = File(...)):
 @app.post(
     "/api/stt/token",
     response_model=SttTokenResponse,
-    dependencies=[Depends(access_guard), Depends(limit_requests)],
+    dependencies=[Depends(speech_guard)],
 )
 def stt_token():
     s = get_settings()
@@ -124,19 +135,17 @@ def _chat_error(e: IncidentSourceError | BotoCoreError | ClientError) -> HTTPExc
     return HTTPException(502, "Knowledge base or incident data request failed")
 
 
-def _address(req: ChatRequest, user) -> personalize.Address:
-    """Who is being spoken to: the signed-in user's name, or nobody for a guest."""
-    return personalize.Address(
-        user.name if user else None, since_name=req.since_name, hour=req.local_hour
-    )
+def _address(req: ChatRequest, user: users.User) -> personalize.Address:
+    """Who is being spoken to: the signed-in user's name."""
+    return personalize.Address(user.name, since_name=req.since_name, hour=req.local_hour)
 
 
 @app.get("/api/greeting", response_model=GreetingResponse)
 def greeting(hour: int | None = Query(default=None, ge=0, le=23), user=Depends(current_user)):
     """What Genie says when a voice conversation opens: good morning, afternoon or evening for
-    the browser's local `hour`, with the person's name when they are signed in."""
+    the browser's local `hour`, with the person's name."""
     return GreetingResponse(
-        text=personalize.session_greeting(personalize.Address(user.name if user else None, hour=hour))
+        text=personalize.session_greeting(personalize.Address(user.name, hour=hour))
     )
 
 
@@ -146,8 +155,8 @@ def greeting(hour: int | None = Query(default=None, ge=0, le=23), user=Depends(c
 _chat_pool = ThreadPoolExecutor(max_workers=get_settings().chat_workers, thread_name_prefix="chat")
 
 
-@app.post("/api/chat", response_model=ChatResponse, dependencies=[Depends(limit_chat)])
-async def chat(req: ChatRequest, user=Depends(current_user)):
+@app.post("/api/chat", response_model=ChatResponse)
+async def chat(req: ChatRequest, user=Depends(chat_guard)):
     def work() -> ChatResponse:
         with conversation(req.history), personalize.use(_address(req, user)):
             return run_chat(req.message, req.incident_context)  # already stripped (ChatRequest)
@@ -164,8 +173,8 @@ async def chat(req: ChatRequest, user=Depends(current_user)):
 DISCONNECT_POLL_SECS = 0.5
 
 
-@app.post("/api/chat/stream", dependencies=[Depends(limit_chat)])
-async def chat_stream(req: ChatRequest, request: Request, user=Depends(current_user)):
+@app.post("/api/chat/stream")
+async def chat_stream(req: ChatRequest, request: Request, user=Depends(chat_guard)):
     """Same answer as /api/chat, sent as newline-delimited JSON events while it is written.
 
     `spoken` (once) carries the full text to read aloud as soon as the model has written
@@ -286,7 +295,7 @@ async def chat_stream(req: ChatRequest, request: Request, user=Depends(current_u
     )
 
 
-@app.post("/api/tts", dependencies=[Depends(access_guard), Depends(limit_requests)])
+@app.post("/api/tts", dependencies=[Depends(speech_guard)])
 def tts(req: TtsRequest):
     text = normalize_for_speech(req.text)
     headers = {SPOKEN_TEXT_HEADER: quote(text)}

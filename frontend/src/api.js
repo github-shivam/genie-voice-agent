@@ -14,7 +14,7 @@ async function describe(res, fallback) {
 
 let unauthorizedHandler = null;
 
-// Called when the server turns a request away because sign-in is required.
+// Called when the server turns a request away because nobody is signed in (the session ended).
 export function onUnauthorized(handler) {
   unauthorizedHandler = handler;
 }
@@ -27,17 +27,19 @@ async function failure(res, fallback) {
   return error;
 }
 
-// Accounts. Signing in is optional: `authMe()` resolves with null for a guest.
+// Accounts. Only the owner and tester accounts exist; `authMe()` resolves with null when nobody
+// is signed in.
 export async function authMe() {
   const res = await fetch("/api/auth/me");
   if (!res.ok) throw await failure(res, "Could not check sign-in");
   return res.json();
 }
 
-// Whether the backend requires sign-in (AUTH_REQUIRED): { required: boolean }.
-export async function authConfig() {
-  const res = await fetch("/api/auth/config");
-  if (!res.ok) throw await failure(res, "Could not check sign-in settings");
+// How many questions the signed-in account has left this hour:
+// { limit, remaining, resets_in_secs }, all null for the owner (no limit).
+export async function usage() {
+  const res = await fetch("/api/auth/usage");
+  if (!res.ok) throw await failure(res, "Could not check how many questions are left");
   return res.json();
 }
 
@@ -51,7 +53,6 @@ async function authPost(path, body, fallback) {
   return res.json();
 }
 
-export const signup = (fields) => authPost("signup", fields, "Could not create the account");
 export const login = (fields) => authPost("login", fields, "Could not sign in");
 export const logout = () => authPost("logout", null, "Could not sign out");
 

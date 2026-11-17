@@ -96,7 +96,7 @@ box(BX, L[3], BW, LH, "Speech queue", "useSpeechQueue", "talker + answer clips, 
 CHAT_Y = 593
 box(BX, CHAT_Y, BW, LH, "Chat UI", "App.jsx, Composer, MessageBubble", "history, incident, name counter")
 box(BX, L[5], BW, LH, "Incident editor", "IncidentAdmin, UserMenu item", "local only, off by default")
-box(BX, L[6], BW, LH, "Account", "AuthScreen, UserMenu, authGate", "sign up, sign in, sign out")
+box(BX, L[6], BW, LH, "Account", "AuthScreen, UserMenu, usage", "sign in, sign out, questions left")
 
 # --- routes -----------------------------------------------------------------------------------
 box(RX, L[1], RW, LH, "/api/stt/token", "single-use token")
@@ -104,7 +104,7 @@ box(RX, L[2], RW, LH, "/api/stt", "batch transcription")
 box(RX, L[3], RW, LH, "/api/tts", "MP3 stream, X-Spoken-Text")
 box(RX, CHAT_Y, RW, LH, "/api/chat/stream", "also /api/chat, /api/greeting", fill=BLUE_FILL, stroke=BLUE, sw=2.5)
 box(RX, L[5], RW, LH, "/api/admin/*", "this machine only")
-box(RX, L[6], RW, LH, "/api/auth/*", "signup, login, logout, me, config")
+box(RX, L[6], RW, LH, "/api/auth/*", "login, logout, me, usage")
 
 # browser <-> route arrows (+ a label above each)
 labels = {1: "token", 2: "audio", 3: "MP3", 5: "edit", 6: "cookie"}
@@ -181,7 +181,7 @@ arrow(f"M{RX + RW + 2} {cy(L[5])}H{MX - 2}", both=False)
 arrow(f"M{MX + 212} {cy(L[5])}H1034V{ry(3) + RH / 2}H{EX - 2}")
 
 # --- lane 6: accounts ---------------------------------------------------------------------------------
-box(MX, L[6], 210, LH, "users.py, sessions.py", "scrypt passwords, signed cookie", "rate_limit.py")
+box(MX, L[6], 210, LH, "users.py, sessions.py", "owner + tester from config, cookie", "quota.py, rate_limit.py")
 arrow(f"M{RX + RW + 2} {cy(L[6])}H{MX - 2}", both=False)
 box(EX, L[6], EW, LH, "backend/data", "genie.db (accounts), session_secret")
 arrow(f"M{MX + 212} {cy(L[6])}H{EX - 2}")
@@ -196,8 +196,8 @@ add(f'<rect x="530" y="{LY - 8}" width="20" height="14" rx="4" fill="{BLUE_SOFT}
 text(558, LY + 4, "worker: the only source of facts", 11.5)
 add(f'<rect x="780" y="{LY - 8}" width="20" height="14" rx="4" fill="{PURPLE_SOFT}" stroke="{PURPLE_LINE}"/>')
 text(808, LY + 4, "talker: keeps the conversation alive", 11.5)
-text(24, LY + 28, "With AUTH_REQUIRED=true the login cookie guards /api/chat*, /api/stt*, /api/tts and /api/greeting; guests get a 401 and the page opens at the sign-in card.", 11, 400, MUTED)
-text(24, LY + 46, "Per-IP rate limits cover the speech routes and sign-in. The incident editor answers only requests from the machine the backend runs on.", 11, 400, MUTED)
+text(24, LY + 28, "Only the owner and tester accounts (from config) can sign in; the login cookie guards /api/chat*, /api/stt*, /api/tts and /api/greeting, and anyone else gets a 401.", 11, 400, MUTED)
+text(24, LY + 46, "The tester gets 30 questions an hour plus per-IP caps; the owner has no limits. Log-in is capped per IP. The incident editor is owner-only, from this machine only.", 11, 400, MUTED)
 
 add("</svg>")
 OUT.write_text("\n".join(parts), encoding="utf-8")

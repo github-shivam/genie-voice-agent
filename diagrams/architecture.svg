@@ -35,8 +35,8 @@
 <text x="149.0" y="921.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">local only, off by default</text>
 <rect x="40" y="950" width="218" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
 <text x="149.0" y="975.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Account</text>
-<text x="149.0" y="993.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">AuthScreen, UserMenu, authGate</text>
-<text x="149.0" y="1009.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">sign up, sign in, sign out</text>
+<text x="149.0" y="993.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">AuthScreen, UserMenu, usage</text>
+<text x="149.0" y="1009.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">sign in, sign out, questions left</text>
 <rect x="330" y="140" width="200" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
 <text x="430.0" y="173.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">/api/stt/token</text>
 <text x="430.0" y="191.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">single-use token</text>
@@ -54,7 +54,7 @@
 <text x="430.0" y="913.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">this machine only</text>
 <rect x="330" y="950" width="200" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
 <text x="430.0" y="983.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">/api/auth/*</text>
-<text x="430.0" y="1001.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">signup, login, logout, me, config</text>
+<text x="430.0" y="1001.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">login, logout, me, usage</text>
 <path d="M260 176.0H328" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
 <text x="294.0" y="169.0" font-size="10.5" font-weight="400" fill="#5E5E58" text-anchor="middle">token</text>
 <path d="M260 264.0H328" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
@@ -154,8 +154,8 @@
 <path d="M778 898.0H1034V698.0H1068" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
 <rect x="566" y="950" width="210" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
 <text x="671.0" y="975.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">users.py, sessions.py</text>
-<text x="671.0" y="993.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">scrypt passwords, signed cookie</text>
-<text x="671.0" y="1009.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">rate_limit.py</text>
+<text x="671.0" y="993.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">owner + tester from config, cookie</text>
+<text x="671.0" y="1009.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">quota.py, rate_limit.py</text>
 <path d="M532 986.0H564" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-end="url(#a)"/>
 <rect x="1070" y="950" width="290" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
 <text x="1215.0" y="983.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">backend/data</text>
@@ -169,6 +169,6 @@
 <text x="558" y="1070" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">worker: the only source of facts</text>
 <rect x="780" y="1058" width="20" height="14" rx="4" fill="#F5F0FC" stroke="#BFA9E6"/>
 <text x="808" y="1070" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">talker: keeps the conversation alive</text>
-<text x="24" y="1094" font-size="11" font-weight="400" fill="#5E5E58" text-anchor="start">With AUTH_REQUIRED=true the login cookie guards /api/chat*, /api/stt*, /api/tts and /api/greeting; guests get a 401 and the page opens at the sign-in card.</text>
-<text x="24" y="1112" font-size="11" font-weight="400" fill="#5E5E58" text-anchor="start">Per-IP rate limits cover the speech routes and sign-in. The incident editor answers only requests from the machine the backend runs on.</text>
+<text x="24" y="1094" font-size="11" font-weight="400" fill="#5E5E58" text-anchor="start">Only the owner and tester accounts (from config) can sign in; the login cookie guards /api/chat*, /api/stt*, /api/tts and /api/greeting, and anyone else gets a 401.</text>
+<text x="24" y="1112" font-size="11" font-weight="400" fill="#5E5E58" text-anchor="start">The tester gets 30 questions an hour plus per-IP caps; the owner has no limits. Log-in is capped per IP. The incident editor is owner-only, from this machine only.</text>
 </svg>

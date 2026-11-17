@@ -52,19 +52,29 @@ class Settings(BaseSettings):
     journal_table: str = "genie_snow_journal"
     incident_notes_limit: int = 10
     # Local page for editing incidents and adding work notes in the DynamoDB tables. Off by
-    # default, only answers requests from this machine, and only works with
-    # INCIDENT_SOURCE=dynamodb.
+    # default, only answers requests from this machine, only works with INCIDENT_SOURCE=dynamodb,
+    # and only for the owner account.
     incident_admin_enabled: bool = False
-    # Comma-separated usernames allowed to use that page (case does not matter). Empty = nobody.
-    # Anyone can sign up, so list only accounts that already exist: an unused name could be taken.
-    incident_admin_users: str = ""
     servicenow_instance_url: str = ""  # e.g. https://dev12345.service-now.com
     servicenow_user: str = ""
     servicenow_password: str = ""
 
-    # Accounts. Signing in is optional: guests can use Genie without a name. With
-    # AUTH_REQUIRED=true the chat and speech endpoints reject guests.
-    auth_required: bool = False
+    # Accounts. There is no sign-up and no guest use: only these two accounts can sign in, and
+    # every chat, speech and greeting endpoint needs one of them. They are created (or updated)
+    # in the users database when the backend starts. An account whose username or password is
+    # empty is left out. Usernames are 3-30 letters, digits, dots, hyphens or underscores;
+    # passwords 8-128 characters. Keep the passwords out of git: backend/.env locally, Secrets
+    # Manager in production. Changing a password signs that account out everywhere.
+    # The owner has no question limit and is the only one who may use the incident editor.
+    owner_username: str = ""
+    owner_password: str = ""
+    owner_name: str = "Owner"  # what Genie calls the owner
+    # The tester may ask TESTER_QUESTIONS_PER_HOUR questions in any 60 minutes. The count is held
+    # in memory, so a restart of the backend clears it.
+    tester_username: str = ""
+    tester_password: str = ""
+    tester_name: str = "Tester"
+    tester_questions_per_hour: int = 30
     # Relative paths are inside the backend folder. The folder holds password hashes and the
     # session secret, so it is git-ignored.
     users_db_path: str = "data/genie.db"
@@ -74,14 +84,15 @@ class Settings(BaseSettings):
     session_days: int = 14
     # Set true when the site is served over HTTPS so the cookie is never sent in the clear.
     session_cookie_secure: bool = False
-    # Per-IP cap on sign-up and log-in attempts.
+    # Per-IP cap on log-in attempts. It applies to everyone, the owner too.
     auth_rate_limit_per_minute: int = 10
 
     frontend_origin: str = "http://localhost:5173"
     # Per-IP cap on the endpoints that spend ElevenLabs credits. A voice turn can make several
-    # /api/tts calls (acknowledgement, progress lines, answer).
+    # /api/tts calls (acknowledgement, progress lines, answer). The owner is not limited.
     rate_limit_per_minute: int = 60
     # Per-IP cap on /api/chat and /api/chat/stream, each of which makes several Bedrock calls.
+    # It applies to the tester on top of the hourly limit; the owner is not limited.
     chat_rate_limit_per_minute: int = 20
     # Threads that answer /api/chat. They are separate from the threads FastAPI shares between
     # every other sync route, so slow questions cannot stall sign-in; extra questions wait.

@@ -144,14 +144,21 @@ BEDROCK_MODEL_ID=<model or inference profile>
 FRONTEND_ORIGIN=https://<dxxxx>.cloudfront.net   # fill in after step 6
 SESSION_COOKIE_SECURE=true
 INCIDENT_ADMIN_ENABLED=false
-AUTH_REQUIRED=false                              # true = only signed-in people can use it
+OWNER_USERNAME=<your username>                   # the only two accounts that can sign in
+OWNER_PASSWORD=<8-128 characters>
+OWNER_NAME=<what Genie calls you>
+TESTER_USERNAME=<the tester's username>
+TESTER_PASSWORD=<8-128 characters>
+TESTER_NAME=<what Genie calls the tester>
+TESTER_QUESTIONS_PER_HOUR=30
 ```
 
 - **Encryption key:** leave it as `aws/secretsmanager`.
 - **Next** → **Secret name:** `genie/backend` (what `BACKEND_SECRET_ID` says) → keep **rotation off** → **Store**.
 - **No AWS keys:** do not put `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` or `AWS_SESSION_TOKEN` in it. The instance role provides credentials.
 - **Another region:** if the secret is in a different region from the instance, set `BACKEND_SECRET_REGION=<region>` in `/opt/genie/.env`, and use that region in the policy's ARN in step 2.
-- **Costs:** anyone with the link can sign up, and every question costs Bedrock and ElevenLabs credits. The rate limits apply per visitor. Consider `AUTH_REQUIRED=true` if the link travels widely.
+- **Accounts:** add the `OWNER_*` and `TESTER_*` settings before the first deploy that has them, or nobody can sign in. The backend creates both accounts when it starts, and a bad value (a password under 8 characters, a username with spaces, the same username twice) stops it, with the setting named in `docker compose logs backend`. To change a password, edit the secret and redeploy (or restart the backend after the deploy job rewrites `backend.env`); that account is signed out everywhere.
+- **Costs:** every question costs Bedrock and ElevenLabs credits. Only the two accounts can use the app: the tester is held to `TESTER_QUESTIONS_PER_HOUR` questions an hour (the count resets when the backend restarts) and the per-IP rate limits; the owner has no limits.
 
 The deploy job's log shows `Wrote backend.env from secret 'genie/backend' (<region>)` when the instance could read it. It never prints the values.
 

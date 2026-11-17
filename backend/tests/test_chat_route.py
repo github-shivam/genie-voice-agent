@@ -5,6 +5,8 @@ from app import main
 from app.incident_sources import IncidentSourceError
 from app.schemas import ChatResponse
 
+from .helpers import TESTER, login
+
 
 def _raise(exc):
     def run(*args, **kwargs):
@@ -59,7 +61,7 @@ def test_an_empty_or_blank_message_is_rejected_before_any_work(monkeypatch, path
 
 
 @pytest.mark.parametrize("path", ["/api/chat", "/api/chat/stream"])
-def test_chat_is_rate_limited_per_ip_before_any_model_call(monkeypatch, accounts, path):
+def test_the_tester_is_rate_limited_per_ip_before_any_model_call(monkeypatch, accounts, path):
     accounts.chat_rate_limit_per_minute = 3
     calls = []
 
@@ -69,6 +71,7 @@ def test_chat_is_rate_limited_per_ip_before_any_model_call(monkeypatch, accounts
 
     monkeypatch.setattr(main, "run_chat", fake)
     client = TestClient(main.app, client=("203.0.113.9", 1))
+    login(client, TESTER)
     codes = [client.post(path, json={"message": "hi"}).status_code for _ in range(5)]
     assert codes == [200, 200, 200, 429, 429]
     assert len(calls) == 3  # the refused questions cost nothing
@@ -77,6 +80,7 @@ def test_chat_is_rate_limited_per_ip_before_any_model_call(monkeypatch, accounts
 
     # Another address has its own budget, and the two routes share one.
     other = TestClient(main.app, client=("198.51.100.7", 1))
+    login(other, TESTER)
     assert other.post("/api/chat", json={"message": "hi"}).status_code == 200
     assert other.post("/api/chat/stream", json={"message": "hi"}).status_code == 200
 
@@ -89,6 +93,7 @@ def test_chat_has_its_own_budget_apart_from_speech(monkeypatch, accounts):
     )
     monkeypatch.setattr(main.eleven, "synthesize_stream", lambda t: iter([b"x"]))
     client = TestClient(main.app)
+    login(client, TESTER)
     assert client.post("/api/tts", json={"text": "hi"}).status_code == 200
     assert client.post("/api/chat", json={"message": "hi"}).status_code == 200  # TTS did not use it up
     assert client.post("/api/chat", json={"message": "hi"}).status_code == 429

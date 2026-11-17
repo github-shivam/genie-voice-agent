@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
   adminStatus,
-  authConfig,
   authMe,
   chatStream,
   greeting,
   logout as apiLogout,
   onUnauthorized,
   stt,
+  usage as apiUsage,
 } from "./api.js";
 import AuthScreen from "./components/AuthScreen.jsx";
 import Composer from "./components/Composer.jsx";
@@ -20,31 +20,24 @@ import { useMediaQuery } from "./hooks/useMediaQuery.js";
 import { useRecorder } from "./hooks/useRecorder.js";
 import { useSpeechQueue } from "./hooks/useSpeechQueue.js";
 import { prefetchVoiceActivity, useVoiceActivity } from "./hooks/useVoiceActivity.js";
-import { canDismissSignIn, guestsAllowed, needsSignIn, trySignOut } from "./authGate.js";
+import { trySignOut } from "./authGate.js";
 import { hasWords, isEchoOfPlayback } from "./echo.js";
 import { chatHistory } from "./history.js";
 import { mentionsName } from "./personalize.js";
+import { usageLabel } from "./usage.js";
 
 let nextId = 1;
 
-const GUEST_KEY = "genie.guest";
 const GREETING_WAIT_MS = 2500; // a slow greeting is skipped rather than keeping the mic closed
 const GREETING_COOLDOWN_MS = 60_000; // no new greeting if voice mode was just closed
+const USAGE_POLL_MS = 60_000; // how often to check again while the tester has no questions left
 
-function loadGuest() {
+// Browsers that once chose "Continue as guest" (no longer offered) still hold that choice.
+function forgetOldGuestChoice() {
   try {
-    return localStorage.getItem(GUEST_KEY) === "1";
+    localStorage.removeItem("genie.guest");
   } catch {
-    return false;
-  }
-}
-
-function saveGuest(on) {
-  try {
-    if (on) localStorage.setItem(GUEST_KEY, "1");
-    else localStorage.removeItem(GUEST_KEY);
-  } catch {
-    // storage unavailable: the choice just is not remembered
+    // storage unavailable: nothing to forget
   }
 }
 
@@ -101,12 +94,12 @@ export default function App() {
   const [voiceNotice, setVoiceNotice] = useState("");
   const [voiceFrom, setVoiceFrom] = useState(0); // first message id of the current session
   const [captions, setCaptions] = useState(loadCaptions);
-  // Accounts are optional. `user` is { name, username }, or null for a guest.
+  // `user` is { name, username }, or null when nobody is signed in: then the sign-in card is shown.
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
-  const [authRequired, setAuthRequired] = useState(false); // the backend's AUTH_REQUIRED: no guests
-  const [showAuth, setShowAuth] = useState(false);
   const [signOutError, setSignOutError] = useState(""); // the server did not end the session
+  // Questions left this hour ({ limit, remaining, resets_in_secs }); limit is null for the owner.
+  const [usage, setUsage] = useState(null);
   const [voiceGreeting, setVoiceGreeting] = useState(false); // the opening greeting is on its way
   // Realtime voice input could not start, so turns are recorded and uploaded instead. The mic is
   // then only opened when Genie is neither speaking nor working (it would record Genie itself).
@@ -208,23 +201,39 @@ export default function App() {
     if (voiceOpen && INTERRUPT) prefetchVoiceActivity();
   }, [voiceOpen]);
 
-  // Who is signed in. A first-time visitor is offered the sign-up screen; anyone who chose
-  // "Continue as guest" before is not asked again, unless the backend requires sign-in (AUTH_REQUIRED):
-  // then there are no guests and the sign-in card always comes first. If the backend cannot be reached
-  // the app just opens as a guest, and the first question will show the error.
+  // Who is signed in. Nobody (or a backend that cannot be reached) means the sign-in card, whose
+  // form then shows any error.
   useEffect(() => {
-    Promise.all([authMe(), authConfig().catch(() => ({ required: false }))]) // (an older backend has no config)
-      .then(([u, config]) => {
-        setUser(u);
-        setAuthRequired(config.required);
-        if (needsSignIn({ user: u, required: config.required, guestChosen: loadGuest() })) setShowAuth(true);
-      })
+    forgetOldGuestChoice();
+    authMe()
+      .then(setUser)
       .catch(() => {})
       .finally(() => setAuthReady(true));
-    // The server refuses guests when sign-in is required. Registered once, so it calls whatever
-    // this render's handler is: an older one would see stale state (`recorder.recording`).
+    // A 401 means the session ended. Registered once, so it calls whatever this render's handler
+    // is: an older one would see stale state (`recorder.recording`).
     onUnauthorized(() => sessionLostRef.current?.());
   }, []);
+
+  // The tester's question counter. Fetched when someone signs in and after every question, and
+  // once a minute while none are left, so the wait shown stays current. An answer for a previous
+  // person is ignored.
+  function refreshUsage() {
+    const who = userRef.current?.username;
+    if (!who) return;
+    apiUsage()
+      .then((u) => userRef.current?.username === who && setUsage(u))
+      .catch(() => {}); // the counter just stays as it was
+  }
+  useEffect(() => {
+    setUsage(null);
+    refreshUsage();
+  }, [user]);
+  const outOfQuestions = usage?.limit != null && usage.remaining === 0;
+  useEffect(() => {
+    if (!outOfQuestions) return undefined;
+    const timer = setInterval(refreshUsage, USAGE_POLL_MS);
+    return () => clearInterval(timer);
+  }, [outOfQuestions]);
 
   // The incident editor only exists when the backend has it switched on, for this machine, and for
   // someone signed in, so ask again whenever that person changes.
@@ -397,6 +406,7 @@ export default function App() {
         setStreaming(false);
         sinceNameRef.current = saidName ? 0 : Math.min(sinceName + 1, 99);
       }
+      refreshUsage(); // answered, refused (429) or cut short, the count may have changed
     }
   }
 
@@ -424,14 +434,8 @@ export default function App() {
   async function onSignedIn(u) {
     await resetConversation();
     setSignOutError("");
-    saveGuest(false);
+    userRef.current = u; // so the counter fetched next is for this person
     setUser(u);
-    setShowAuth(false);
-  }
-
-  function onGuest() {
-    saveGuest(true);
-    setShowAuth(false);
   }
 
   async function signOut() {
@@ -444,7 +448,6 @@ export default function App() {
     }
     await resetConversation();
     setUser(null);
-    setShowAuth(true);
   }
 
   // Record-and-upload path, used when realtime voice input cannot start. There is no pause
@@ -553,7 +556,6 @@ export default function App() {
       closeVoice().catch((e) => console.warn("[voice] could not stop the recorder cleanly", e));
     }
     setUser(null);
-    setShowAuth(true);
   }
   sessionLostRef.current = onSessionLost;
 
@@ -703,7 +705,12 @@ export default function App() {
       <header>
         <h1>Voice AI Genie</h1>
         <div className="header-actions">
-          {user ? (
+          {usageLabel(usage) && (
+            <span className={`usage${outOfQuestions ? " usage-out" : ""}`} role="status">
+              {usageLabel(usage)}
+            </span>
+          )}
+          {user && (
             // Everything that belongs to the account is in one menu: edit incidents and sign out.
             <UserMenu
               name={user.name}
@@ -711,11 +718,6 @@ export default function App() {
               onEditIncidents={() => setView("admin")}
               onSignOut={signOut}
             />
-          ) : (
-            // A guest cannot edit incidents (the backend refuses them), so there is only "Sign in".
-            <button type="button" className="link" onClick={() => setShowAuth(true)}>
-              Sign in
-            </button>
           )}
           <label className="mute">
             <input type="checkbox" checked={muted} onChange={(e) => setMuted(e.target.checked)} />
@@ -801,19 +803,7 @@ export default function App() {
         />
       )}
 
-      {showAuth && (
-        <AuthScreen
-          onSignedIn={onSignedIn}
-          // With AUTH_REQUIRED there are no guests, so no way to continue as one.
-          onGuest={guestsAllowed(authRequired) ? onGuest : undefined}
-          // Someone who came here from the chat can go back; a first-time visitor picks a way in.
-          onClose={
-            canDismissSignIn({ user, required: authRequired, guestChosen: loadGuest() })
-              ? () => setShowAuth(false)
-              : undefined
-          }
-        />
-      )}
+      {!user && <AuthScreen onSignedIn={onSignedIn} />}
     </div>
   );
 }

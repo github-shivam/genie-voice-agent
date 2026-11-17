@@ -59,7 +59,7 @@ def mentions(text: str, name: str) -> int:
 
 
 class Address:
-    """The name (or none, for a guest) and whether it may be used right now."""
+    """The name (or none) and whether it may be used right now."""
 
     def __init__(self, name: str | None = None, since_name: int = NEVER_USED, hour: int | None = None):
         self.name = (name or "").strip()
@@ -103,7 +103,7 @@ def use(address: Address):
 
 
 def current() -> Address:
-    """The address for this request; a guest (no name) outside one."""
+    """The address for this request; no name outside one."""
     return _current.get() or Address()
 
 

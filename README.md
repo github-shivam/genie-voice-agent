@@ -4,7 +4,7 @@ Chat app where you ask by text or voice and get answers as text and voice. Answe
 
 - **Frontend:** React + Vite (`frontend/`)
 - **Backend:** FastAPI (`backend/`), using Bedrock (retrieve + converse) and ElevenLabs (speech-to-text and text-to-speech)
-- **Accounts:** optional sign-up and sign-in, stored in a local SQLite file (see below)
+- **Accounts:** two fixed accounts set in config (an owner with no limits, and a tester limited to 30 questions an hour), stored in a local SQLite file (see below)
 
 ## Architecture
 ![Voice AI Genie architecture: browser, FastAPI backend and the services behind it](diagrams/architecture.svg)
@@ -12,14 +12,20 @@ Chat app where you ask by text or voice and get answers as text and voice. Answe
 The browser talks to the FastAPI backend for everything except live speech, which goes straight to ElevenLabs over a WebSocket (using a single-use token from the backend). A chat turn runs the **worker** (route, then retrieve from the Knowledge Base or read the incident record, then answer) and, for voice, the **talker** beside it; `turn.py` lets only one of them answer. Accounts and the login cookie are local (SQLite in `backend/data`), and the incident editor writes to the same incident data the worker reads. The diagram is `diagrams/architecture.svg` (with a PNG next to it); `diagrams/make_architecture.py` regenerates it.
 
 ## Accounts and personalization
-Signing in is **optional**. The first visit shows a welcome card with **Sign up**, **Log in** and **Continue as guest** (remembered in the browser). Guests can use everything; Genie just does not know their name.
+There is **no sign-up and no guest use**. Exactly two accounts exist, and their usernames, passwords and names are set in config (`backend/.env` locally, Secrets Manager in production; never in git):
 
-- **Sign up** asks for a name (what Genie should call you), a username, a password and the password again. **Log in** asks for the username and password only. There is no email, so **a forgotten password cannot be reset**.
-- **The account menu.** When you are signed in, the header shows your name with a user icon. Click it to open a menu with **Edit incidents** (only when the incident editor is switched on, see below) and **Sign out**. It works from the keyboard (arrow keys, Home and End, Esc closes it) and shows just the icon on a narrow screen. A guest sees a plain **Sign in** link instead: editing incidents needs an account.
-- Accounts live in a local SQLite file (`USERS_DB_PATH`, default `backend/data/genie.db`, git-ignored). Passwords are hashed with scrypt. Login is a signed `HttpOnly` cookie, valid for `SESSION_DAYS`; the signing secret comes from `SESSION_SECRET` or is generated once into `backend/data/session_secret`. Signing out clears the cookie and gives the account a new session key, so any copy of the cookie stops working too; this signs the account out on every device. Back up `backend/data/` if the accounts matter, and never commit it.
-- **Why the app can open straight on the chat after a restart:** restarting the server does not sign anyone out (the cookie and its secret survive), and a remembered "Continue as guest" is kept in the browser. The sign-in card only shows for a first-time visitor, unless `AUTH_REQUIRED=true` (next bullet). To see it, sign out, use a private window, or clear the site's data.
-- `AUTH_REQUIRED=true` makes the chat, voice and speech endpoints refuse guests (they are open by default, as they always were). The page follows it: the sign-in card is the first thing shown whenever nobody is signed in, even to a browser that once chose "Continue as guest", and there is no guest button. Someone who is still signed in (the cookie lasts `SESSION_DAYS` and survives a server restart) goes straight to the chat. The page learns this from `GET /api/auth/config`.
-- **Greeting:** opening voice mode makes Genie greet first for the time of day on the browser's clock ("Good morning, Shivam. What can I help you with?"; a guest gets the same without the name), then listen. It is skipped if voice mode was closed less than a minute ago.
+| Account | Settings | Limits |
+|---|---|---|
+| **Owner** | `OWNER_USERNAME`, `OWNER_PASSWORD`, `OWNER_NAME` | None: no hourly limit and no per-IP caps on chat or speech. The only account that may use the incident editor |
+| **Tester** | `TESTER_USERNAME`, `TESTER_PASSWORD`, `TESTER_NAME` | `TESTER_QUESTIONS_PER_HOUR` questions (default 30) in any 60 minutes, plus the per-IP caps |
+
+- **Where the accounts come from.** When the backend starts it creates both accounts in the users database, or brings an existing one's name and password up to date. Changing a password signs that account out everywhere. An account whose username or password is empty is left out (with a warning in the log); a password under 8 characters, a username that is not 3 to 30 letters, digits, dots, hyphens or underscores, or the same username for both stops the backend with a message naming the setting. Accounts made through the old sign-up stay in the file but can no longer sign in, and their old logins stop working.
+- **The tester's limit.** A question is one message to Genie, typed or spoken (one call to `/api/chat` or `/api/chat/stream`). It counts when it is sent, so a cancelled or failed question still counts; a question refused for asking too fast does not. Speech (`/api/tts`, `/api/stt`) does not count. The 31st question within an hour gets a 429 with a `Retry-After` header and "You've used your 30 questions for this hour. You can ask again in N minutes." The count is kept in memory, so restarting the backend clears it. The header shows the tester "18 of 30 questions left this hour", or "Limit reached. Next question in 12 min" (from `GET /api/auth/usage`); the owner sees no counter.
+- **Signing in.** Whenever nobody is signed in the page shows the sign-in card (username and password), and every chat, speech and greeting endpoint returns 401. There is no email, so a forgotten password is changed in config.
+- **The account menu.** When you are signed in, the header shows your name with a user icon. Click it to open a menu with **Edit incidents** (only for the owner, when the incident editor is switched on, see below) and **Sign out**. It works from the keyboard (arrow keys, Home and End, Esc closes it) and shows just the icon on a narrow screen.
+- Accounts live in a local SQLite file (`USERS_DB_PATH`, default `backend/data/genie.db`, git-ignored). Passwords are hashed with scrypt. Login is a signed `HttpOnly` cookie, valid for `SESSION_DAYS`; the signing secret comes from `SESSION_SECRET` or is generated once into `backend/data/session_secret`. Signing out clears the cookie and gives the account a new session key, so any copy of the cookie stops working too; this signs the account out on every device. Never commit `backend/data/`.
+- **Why the app can open straight on the chat after a restart:** restarting the server does not sign anyone out (the cookie and its secret survive). To see the sign-in card, sign out, use a private window, or clear the site's data.
+- **Greeting:** opening voice mode makes Genie greet first for the time of day on the browser's clock ("Good morning, Shivam. What can I help you with?"), then listen. It is skipped if voice mode was closed less than a minute ago.
 - **When the name is used** (`personalize.py`) is decided in code, not by a model, so it is not tacked onto every reply. It is said in greetings and goodbyes, in thanks, apologies ("Sorry, Shivam. I couldn't find that…") and "which one do you mean?" questions, and occasionally in the quick acknowledgement, each only if enough questions have passed since it was last said, and at most once per turn. It is **never** used in, or sent to the models that write, the answers themselves.
 - Greetings and goodbyes also follow the time of day ("Have a great afternoon").
 - Text-to-speech may mispronounce some names.
@@ -77,7 +83,7 @@ Ask about an incident ("What's the latest on INC0010002?", "Which teams are bloc
   python -m scripts.seed_incidents --reset    # replace the sample incidents (INC0010001 to INC0010005) only
   ```
   Sample incidents: resolved (INC0010001), P1 in progress (INC0010002), P1 on hold awaiting a vendor and an architect (INC0010003), P1 major incident with a team blocking (INC0010004), and one with no notes (INC0010005). Timestamps are relative to when you seed.
-- **Edit it from the app** (local only): sign up in the app, then set `INCIDENT_ADMIN_ENABLED=true` and `INCIDENT_ADMIN_USERS=<your username>` in `backend/.env`, restart the backend, sign in, and **Edit incidents** appears in the account menu in the header. Pick an incident, change its state, priority, group, assignee, title, description or resolution notes, and add work notes or customer-visible comments. **Save changes** and **Add note** write straight to the DynamoDB tables, and **Ask Genie about this** returns to the chat and asks for the latest. Like ServiceNow, it fills in `sys_updated_on`, and sets or clears `resolved_at`, `closed_at` and `active` when the state changes. Because what it writes is what Genie reports as fact, it is off by default, works only with `INCIDENT_SOURCE=dynamodb`, and refuses any request that does not come from the machine the backend runs on or from a signed-in account listed in `INCIDENT_ADMIN_USERS`. The list is what keeps others out, even with `AUTH_REQUIRED=false`: anyone who can reach the page can sign up, and behind a reverse proxy on the same machine every visitor looks local. List only accounts that already exist, since someone else could sign up with a listed name that is still free, and keep the editor off anywhere but your own machine. The app's AWS identity then also needs `dynamodb:PutItem` and `UpdateItem` on both tables.
+- **Edit it from the app** (local only): set `INCIDENT_ADMIN_ENABLED=true` in `backend/.env`, restart the backend, sign in as the owner, and **Edit incidents** appears in the account menu in the header. Pick an incident, change its state, priority, group, assignee, title, description or resolution notes, and add work notes or customer-visible comments. **Save changes** and **Add note** write straight to the DynamoDB tables, and **Ask Genie about this** returns to the chat and asks for the latest. Like ServiceNow, it fills in `sys_updated_on`, and sets or clears `resolved_at`, `closed_at` and `active` when the state changes. Because what it writes is what Genie reports as fact, it is off by default, works only with `INCIDENT_SOURCE=dynamodb`, and refuses any request that does not come from the machine the backend runs on or from the signed-in owner. Being the owner is what keeps the tester out: behind a reverse proxy on the same machine every visitor looks local. Keep the editor off anywhere but your own machine. The app's AWS identity then also needs `dynamodb:PutItem` and `UpdateItem` on both tables.
 - **Or edit it live** in the DynamoDB console (Explore items). Nothing is cached and every read is strongly consistent, so the very next question sees the change, with no restart.
   - *Change an incident* (`genie_snow_incident`): edit `state` (`"1"` New, `"2"` In Progress, `"3"` On Hold, `"6"` Resolved, `"7"` Closed; with `"3"` also set `hold_reason`, e.g. `"4"` Awaiting Vendor), `assignment_group`, `short_description`, and so on. Only New, In Progress and On Hold count as active for "which P1s are active?"; a Resolved incident can still be asked about by name for 7 days. For a resolved incident also set `resolved_at` and, if you like, `close_notes`.
   - *Add a work note* (`genie_snow_journal`, Create item): `element_id` = the incident's `sys_id`, `sort_key` = any unique text (for example `note-9`), `element` = `work_notes`, `value` = the note, `sys_created_on` = `YYYY-MM-DD HH:MM:SS` in UTC, `sys_created_by` = a name. Notes are ordered by `sys_created_on`, not by `sort_key`, and the newest note also sets the "Updated" time shown on the card. Use `element` = `comments` for a customer-visible comment, which Genie ignores.
@@ -91,12 +97,14 @@ The frontend talks to these routes (the dev server proxies `/api` to the backend
 |---|---|
 | `GET /health` | Liveness check |
 | `POST /api/chat`, `POST /api/chat/stream` | The answer, in one piece or streamed as newline-delimited JSON events |
-| `GET /api/greeting` | What Genie says when voice mode opens (time of day, and the name when signed in) |
+| `GET /api/greeting` | What Genie says when voice mode opens (time of day and the name) |
 | `POST /api/stt`, `POST /api/stt/token` | Batch speech-to-text, and a short-lived single-use token for the browser's realtime transcription |
 | `POST /api/tts` | Text-to-speech (streamed MP3); returns the words it really spoke in `X-Spoken-Text` |
-| `POST /api/auth/signup`, `login`, `logout`; `GET /api/auth/me` | Accounts and the login cookie |
-| `GET /api/auth/config` | `{ "required": bool }`: whether sign-in is required (`AUTH_REQUIRED`), so the page knows whether to start at the sign-in card |
-| `GET /api/admin/status`, `/api/admin/incidents`, `PATCH /api/admin/incidents/{number}`, `POST .../notes` | The local incident editor (off by default, this machine and accounts in `INCIDENT_ADMIN_USERS` only) |
+| `POST /api/auth/login`, `logout`; `GET /api/auth/me` | Signing in to the owner or tester account, and the login cookie. `/me` is null when nobody is signed in |
+| `GET /api/auth/usage` | `{ limit, remaining, resets_in_secs }`: the tester's questions left this hour, all null for the owner |
+| `GET /api/admin/status`, `/api/admin/incidents`, `PATCH /api/admin/incidents/{number}`, `POST .../notes` | The local incident editor (off by default, this machine and the owner only) |
+
+Every route except `/health` and `/api/auth/login`, `logout` and `me` needs a signed-in account (401 otherwise).
 
 ## Requirements
 - **Python** and **Node.js**: developed and tested with Python 3.14 and Node 26 (Vite 5 needs Node 18 or newer).
@@ -112,7 +120,7 @@ The frontend talks to these routes (the dev server proxies `/api` to the backend
    python -m venv .venv
    .venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
    pip install -r requirements.txt
-   copy .env.example .env          # then fill in the values (at least ELEVENLABS_API_KEY, KB_ID, BEDROCK_MODEL_ID)
+   copy .env.example .env          # then fill in the values (at least ELEVENLABS_API_KEY, KB_ID, BEDROCK_MODEL_ID, and OWNER_* / TESTER_* to be able to sign in)
    uvicorn app.main:app --reload --port 8000
    ```
    AWS credentials come from the standard chain (`aws configure`, environment variables, or an IAM role). The backend reads `.env` only when it starts (and `--reload` does not watch it), so restart it after changing a setting.
@@ -136,13 +144,15 @@ Every push to `main` runs both test suites, builds two Docker images (the backen
 | `ELEVENLABS_STABILITY`, `ELEVENLABS_SIMILARITY` | Voice settings (Eleven v4 has no style/speed/SSML) |
 | `ELEVENLABS_TTS_STREAM` | `true` streams audio as it is generated; `false` sends the whole clip (use if `/stream` rejects the model) |
 | `ELEVENLABS_LANGUAGE_CODE`, `ELEVENLABS_KEYTERMS` | Optional language hint and terms to bias transcription (keyterms add STT cost) |
-| `RATE_LIMIT_PER_MINUTE` | Per-IP cap on `/api/tts`, `/api/stt` and `/api/stt/token` (default 60; a voice turn makes several `/api/tts` calls) |
-| `CHAT_RATE_LIMIT_PER_MINUTE` | Per-IP cap on questions to `/api/chat` and `/api/chat/stream` together, each of which makes several Bedrock calls (default 20) |
+| `OWNER_USERNAME`, `OWNER_PASSWORD`, `OWNER_NAME` | The owner account: no limits, and the only one allowed to edit incidents. `OWNER_NAME` is what Genie calls you (default `Owner`) |
+| `TESTER_USERNAME`, `TESTER_PASSWORD`, `TESTER_NAME` | The tester account (default name `Tester`). Leave the username or password empty for no tester |
+| `TESTER_QUESTIONS_PER_HOUR` | Questions the tester may ask in any 60 minutes (default 30) |
+| `RATE_LIMIT_PER_MINUTE` | Per-IP cap on `/api/tts`, `/api/stt` and `/api/stt/token` for the tester (default 60; a voice turn makes several `/api/tts` calls). The owner is not limited |
+| `CHAT_RATE_LIMIT_PER_MINUTE` | Per-IP cap on the tester's questions to `/api/chat` and `/api/chat/stream` together, each of which makes several Bedrock calls (default 20). The owner is not limited |
 | `CHAT_WORKERS` | `/api/chat` questions answered at once, on threads of their own so slow ones cannot hold up sign-in or other routes; more wait for a free thread (default 16) |
 | `FRONTEND_ORIGIN` | Origin of the React app, allowed by CORS with the login cookie (default `http://localhost:5173`) |
-| `AUTH_REQUIRED` | `true` refuses guests on the chat, voice and speech endpoints, and the page opens at the sign-in card with no "Continue as guest" (default `false`). Restart the backend after changing it |
 | `USERS_DB_PATH`, `SESSION_SECRET`, `SESSION_DAYS`, `SESSION_COOKIE_SECURE` | Account storage and the login cookie; leave the secret empty to generate one. Set `SESSION_COOKIE_SECURE=true` behind HTTPS |
-| `AUTH_RATE_LIMIT_PER_MINUTE` | Per-IP cap on sign-up and log-in attempts (default 10) |
+| `AUTH_RATE_LIMIT_PER_MINUTE` | Per-IP cap on log-in attempts, for everyone (default 10) |
 | `TALKER_ENABLED`, `TALKER_MODEL_ID` | The talking agent for voice turns (default on, Haiku). Empty model id = canned acknowledgements only |
 | `SPECULATIVE_RETRIEVAL` | Start the KB search while the routing model decides (default `true`) |
 | `SPOKEN_SENTENCE_STREAMING` | Voice turns: speak the answer a sentence at a time while the model writes it (default `false`) |
@@ -156,8 +166,7 @@ Every push to `main` runs both test suites, builds two Docker images (the backen
 | `INCIDENT_SOURCE` | `dynamodb` (default, ServiceNow stand-in) or `servicenow` |
 | `INCIDENT_TABLE`, `JOURNAL_TABLE` | DynamoDB table names (defaults `genie_snow_incident`, `genie_snow_journal`) |
 | `INCIDENT_NOTES_LIMIT` | Latest work notes the model sees (default 10) |
-| `INCIDENT_ADMIN_ENABLED` | `true` turns on the local incident editor, reached from **Edit incidents** in the account menu (default `false`) |
-| `INCIDENT_ADMIN_USERS` | Comma-separated usernames that may use the editor once signed in; list only accounts that already exist (default empty: nobody) |
+| `INCIDENT_ADMIN_ENABLED` | `true` turns on the local incident editor for the owner, reached from **Edit incidents** in the account menu (default `false`) |
 | `SERVICENOW_INSTANCE_URL`, `SERVICENOW_USER`, `SERVICENOW_PASSWORD` | Only for `INCIDENT_SOURCE=servicenow` |
 
 ## Tests
@@ -168,4 +177,4 @@ cd backend
 cd frontend
 npm test
 ```
-The backend tests mock Bedrock and ElevenLabs and cover the word cap, the "not found" gate, response parsing, ElevenLabs retries and error mapping, streaming (including a turn the browser abandons mid-stream and sentence-by-sentence speech), the token route, the `X-Spoken-Text` header, speech text normalization, accounts and the sign-in routes (including `AUTH_REQUIRED` and `/api/auth/config`), and the incident routing and editor. The frontend tests (Vitest) cover the echo check, the voice-activity detector's thresholds, the history sent to the backend (including the "interrupted" note), the stream parser, when the sign-in card is shown (`authGate.js`) and the account menu's keyboard movement (`menuKeys.js`). Echo cancellation and real microphone and speaker behaviour cannot be unit-tested, so try those by hand on laptop speakers: ask a question and stay silent (Genie must never stop itself); say "wait" a second into an answer (the volume drops at once, then it stops, and "wait…" becomes your next question); cough during an answer (the volume dips and Genie carries on); ask a follow-up that repeats Genie's words a few seconds after it finished (it is answered, not ignored); and ask several questions in a row (the browser's microphone indicator stays on and the `[voice] microphone and Scribe session opened` console line appears once).
+The backend tests mock Bedrock and ElevenLabs and cover the word cap, the "not found" gate, response parsing, ElevenLabs retries and error mapping, streaming (including a turn the browser abandons mid-stream and sentence-by-sentence speech), the token route, the `X-Spoken-Text` header, speech text normalization, the two configured accounts and the sign-in routes (sign-in required everywhere, old accounts refused), the tester's hourly limit and the owner having none (`test_quota.py`), and the incident routing and editor. The frontend tests (Vitest) cover the echo check, the voice-activity detector's thresholds, the history sent to the backend (including the "interrupted" note), the stream parser, the sign-out message (`authGate.js`), the tester's question counter (`usage.js`) and the account menu's keyboard movement (`menuKeys.js`). Echo cancellation and real microphone and speaker behaviour cannot be unit-tested, so try those by hand on laptop speakers: ask a question and stay silent (Genie must never stop itself); say "wait" a second into an answer (the volume drops at once, then it stops, and "wait…" becomes your next question); cough during an answer (the volume dips and Genie carries on); ask a follow-up that repeats Genie's words a few seconds after it finished (it is answered, not ignored); and ask several questions in a row (the browser's microphone indicator stays on and the `[voice] microphone and Scribe session opened` console line appears once).

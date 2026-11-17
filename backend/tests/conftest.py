@@ -17,27 +17,57 @@ def _no_speculative_retrieval(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _fresh_rate_limits(monkeypatch):
-    """Each test starts with empty per-IP budgets; the suite would otherwise share them."""
-    from app import rate_limit
+    """Each test starts with empty per-IP and hourly budgets; the suite would otherwise share them."""
+    from app import quota, rate_limit
 
     for name in ("_limiter", "_chat_limiter", "_auth_limiter"):
         monkeypatch.setattr(rate_limit, name, None)
+    monkeypatch.setattr(quota, "_hourly", None)
+
+
+@pytest.fixture(autouse=True)
+def _sign_in_skipped(monkeypatch):
+    """Every chat, speech and greeting route needs a signed-in account. Tests that are not about
+    accounts skip that check and run as the owner with no name, so nothing is limited and no name
+    turns up in replies. Tests that use the `accounts` fixture get the real check."""
+    from app import auth, main, quota, users
+
+    nobody = users.User(id=0, username="test", name="", role=users.OWNER)
+    monkeypatch.setattr(
+        main.app,
+        "dependency_overrides",
+        {
+            quota.chat_guard: lambda: nobody,
+            quota.speech_guard: lambda: None,
+            auth.current_user: lambda: nobody,
+        },
+    )
 
 
 @pytest.fixture
 def accounts(monkeypatch, tmp_path):
-    """A real accounts setup in a throwaway folder: its own SQLite file and session secret."""
-    from app import auth, main, rate_limit, sessions, users
+    """A real accounts setup in a throwaway folder: its own SQLite file and session secret, the
+    owner and tester from tests/helpers.py already created, and the real sign-in checks."""
+    from app import auth, main, quota, rate_limit, sessions, users
+
+    from .helpers import OWNER, TESTER
 
     s = Settings(
         _env_file=None,
         users_db_path=str(tmp_path / "users.db"),
         session_secret="test-secret",
+        owner_username=OWNER["username"],
+        owner_password=OWNER["password"],
+        owner_name=OWNER["name"],
+        tester_username=TESTER["username"],
+        tester_password=TESTER["password"],
+        tester_name=TESTER["name"],
     )
-    for module in (users, sessions, auth, main):
+    for module in (users, sessions, auth, main, rate_limit, quota):
         monkeypatch.setattr(module, "get_settings", lambda: s)
     sessions._secret.cache_clear()
-    monkeypatch.setattr(rate_limit, "get_settings", lambda: s)
+    monkeypatch.setattr(main.app, "dependency_overrides", {})
+    users.sync_accounts(s)
     yield s
     sessions._secret.cache_clear()
 

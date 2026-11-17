@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import time
 from contextlib import closing
 
@@ -6,10 +7,18 @@ import pytest
 
 from app import sessions, users
 
+from .helpers import OWNER, TESTER
+
 
 @pytest.fixture(autouse=True)
 def _accounts(accounts):
     return accounts
+
+
+def _rows(accounts):
+    with closing(sqlite3.connect(accounts.users_db_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        return {r["username"]: dict(r) for r in conn.execute("SELECT * FROM users")}
 
 
 def test_password_hash_is_salted_scrypt_and_verifies():
@@ -25,40 +34,105 @@ def test_verify_never_raises_on_a_malformed_hash(stored):
     assert users.verify_password("anything", stored) is False
 
 
-def test_create_and_authenticate():
-    user = users.create_user("shivam.p", "Shivam", "a-long-password")
-    assert (user.username, user.name) == ("shivam.p", "Shivam") and user.id > 0
-    got = users.authenticate("shivam.p", "a-long-password")
-    assert got == user
-    assert users.get_user(user.id) == user
+def test_both_configured_accounts_are_created_with_their_roles(accounts):
+    rows = _rows(accounts)
+    assert set(rows) == {"owner.shivam", "tester"}
+    assert rows["owner.shivam"]["name"] == "Shivam" and rows["tester"]["name"] == "Priya"
+    owner = users.authenticate(OWNER["username"], OWNER["password"])
+    tester = users.authenticate(TESTER["username"], TESTER["password"])
+    assert (owner.role, tester.role) == (users.OWNER, users.TESTER)
+    assert users.get_user(owner.id) == owner
+
+
+def test_syncing_again_changes_nothing(accounts):
+    before = _rows(accounts)
+    users.sync_accounts(accounts)
+    assert _rows(accounts) == before
+
+
+def test_a_changed_password_replaces_the_old_one_and_ends_old_logins(accounts):
+    before = _rows(accounts)["tester"]
+    accounts.tester_password = "a-brand-new-password"
+    users.sync_accounts(accounts)
+    after = _rows(accounts)["tester"]
+    assert after["password_hash"] != before["password_hash"]
+    assert after["session_key"] != before["session_key"]
+    assert users.authenticate("tester", TESTER["password"]) is None
+    assert users.authenticate("tester", "a-brand-new-password") is not None
+    assert _rows(accounts)["owner.shivam"]["session_key"]  # the owner is untouched
+
+
+def test_a_changed_name_or_username_spelling_is_updated_without_ending_logins(accounts):
+    before = _rows(accounts)["owner.shivam"]
+    accounts.owner_name = "Shivam Pal"
+    accounts.owner_username = "Owner.Shivam"
+    users.sync_accounts(accounts)
+    after = _rows(accounts)["Owner.Shivam"]
+    assert after["id"] == before["id"] and after["name"] == "Shivam Pal"
+    assert after["session_key"] == before["session_key"]
+
+
+@pytest.mark.parametrize("field", ["tester_username", "tester_password"])
+def test_an_account_with_an_empty_username_or_password_is_left_out(accounts, tmp_path, field, caplog):
+    accounts.users_db_path = str(tmp_path / "fresh.db")
+    setattr(accounts, field, "")
+    synced = users.sync_accounts(accounts)
+    assert [u.role for u in synced] == [users.OWNER]
+    assert set(_rows(accounts)) == {"owner.shivam"}
+    assert "no tester account" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "changes, setting",
+    [
+        ({"owner_password": "short"}, "OWNER_PASSWORD"),
+        ({"tester_password": "x" * 129}, "TESTER_PASSWORD"),
+        ({"owner_username": "has space"}, "OWNER_USERNAME"),
+        ({"tester_name": "R2D2"}, "TESTER_NAME"),
+        ({"tester_username": "OWNER.shivam"}, "must be different"),
+    ],
+)
+def test_bad_account_settings_stop_the_sync_with_a_clear_message(accounts, changes, setting):
+    for key, value in changes.items():
+        setattr(accounts, key, value)
+    with pytest.raises(users.AccountConfigError) as exc:
+        users.sync_accounts(accounts)
+    assert setting in str(exc.value)
+    assert "short" not in str(exc.value)  # never the password itself
 
 
 def test_wrong_password_and_unknown_user_are_both_none():
-    users.create_user("shivam", "Shivam", "a-long-password")
-    assert users.authenticate("shivam", "nope-nope-nope") is None
-    assert users.authenticate("nobody", "a-long-password") is None
+    assert users.authenticate("owner.shivam", "nope-nope-nope") is None
+    assert users.authenticate("nobody", OWNER["password"]) is None
 
 
-def test_username_is_case_insensitive_for_login_and_uniqueness():
-    users.create_user("Shivam", "Shivam", "a-long-password")
-    assert users.authenticate("shIVAM", "a-long-password") is not None
-    with pytest.raises(users.UsernameTaken):
-        users.create_user("SHIVAM", "Someone Else", "another-password")
+def test_username_is_case_insensitive_for_login():
+    assert users.authenticate("OWNER.shivam", OWNER["password"]) is not None
 
 
-def test_password_is_not_stored_in_the_clear():
-    import sqlite3
+def test_an_account_that_is_not_configured_cannot_authenticate(accounts):
+    with closing(sqlite3.connect(accounts.users_db_path)) as conn, conn:
+        conn.execute(
+            "INSERT INTO users (username, name, password_hash, created_at, session_key) "
+            "VALUES (?, ?, ?, ?, ?)",
+            ("kenji", "Kenji", users.hash_password("a-long-password"), "2026-01-01", "k"),
+        )
+    assert users.authenticate("kenji", "a-long-password") is None
+    assert users.get_user(3).role is None
 
-    users.create_user("shivam", "Shivam", "a-long-password")
-    row = sqlite3.connect(users._path()).execute("SELECT * FROM users").fetchone()
-    assert "a-long-password" not in " ".join(str(v) for v in row)
+
+def test_password_is_not_stored_in_the_clear(accounts):
+    for row in _rows(accounts).values():
+        text = " ".join(str(v) for v in row.values())
+        assert OWNER["password"] not in text and TESTER["password"] not in text
 
 
-def test_unknown_user_costs_a_hash_so_timing_does_not_reveal_usernames(monkeypatch):
+@pytest.mark.parametrize("username", ["nobody", "owner.shivam"])
+def test_a_failed_login_costs_one_hash_so_timing_does_not_reveal_usernames(monkeypatch, username):
     calls = []
     real = users.verify_password
     monkeypatch.setattr(users, "verify_password", lambda p, s: calls.append(1) or real(p, s))
-    users.authenticate("nobody", "whatever-it-is")
+    users.authenticate(username, "whatever-it-is")
     assert calls == [1]
 
 
@@ -164,26 +238,24 @@ def test_a_signed_token_without_a_session_key_is_rejected(accounts):
 
 
 def test_every_account_gets_its_own_session_key(accounts):
-    a = users.create_user("shivam", "Shivam", "a-long-password")
-    b = users.create_user("priya", "Priya", "a-long-password")
+    a = users.authenticate(OWNER["username"], OWNER["password"])
+    b = users.authenticate(TESTER["username"], TESTER["password"])
     assert a.session_key and b.session_key and a.session_key != b.session_key
     assert users.get_user(a.id).session_key == a.session_key
-    assert users.authenticate("shivam", "a-long-password").session_key == a.session_key
     assert a.session_key not in repr(a)  # never ends up in a log line
 
 
 def test_rotating_a_session_key_changes_only_that_account(accounts):
-    a = users.create_user("shivam", "Shivam", "a-long-password")
-    b = users.create_user("priya", "Priya", "a-long-password")
+    a = users.authenticate(OWNER["username"], OWNER["password"])
+    b = users.authenticate(TESTER["username"], TESTER["password"])
     users.rotate_session_key(a.id)
     new = users.get_user(a.id).session_key
     assert new and new != a.session_key
     assert users.get_user(b.id).session_key == b.session_key
 
 
-def test_a_database_from_before_session_keys_gets_them(accounts):
-    import sqlite3
-
+def test_a_database_from_before_session_keys_gets_them(accounts, tmp_path):
+    accounts.users_db_path = str(tmp_path / "old.db")  # the fixture's file already has the column
     with closing(sqlite3.connect(accounts.users_db_path)) as conn, conn:
         conn.execute(
             """CREATE TABLE users (
