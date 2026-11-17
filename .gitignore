@@ -7,3 +7,4 @@ dist/
 backend/data/
 frontend/public/vad/
 deploy/backend.env
+.agents/
