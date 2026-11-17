@@ -17,7 +17,7 @@ const STALL_CHECK_MS = 1000;
 // and its audio is requested right away so it is ready the moment the earlier clip ends.
 //
 // An item is { id, text, kind, cachedUrl?, cachedSpoken?, onCached?(url, spokenText),
-// onError?(message) }. `id` is what the UI uses to show which message is speaking. `spokenText` is
+// onError?(message), onStart?(at) }. `onStart` is called when the clip becomes audible. `id` is what the UI uses to show which message is speaking. `spokenText` is
 // the normalized text that was actually synthesized (what a microphone hears when Genie's voice
 // leaks into it), kept next to a cached clip as `cachedSpoken`.
 export function useSpeechQueue() {
@@ -116,6 +116,7 @@ export function useSpeechQueue() {
       entry.audio.volume = duckedRef.current ? DUCKED_VOLUME : 1;
       await entry.audio.play();
       entry.startedAt = Date.now();
+      if (!entry.cancelled) entry.item.onStart?.(entry.startedAt);
     } catch (e) {
       if (e.name === "AbortError") return;
       fail(entry, e.message);

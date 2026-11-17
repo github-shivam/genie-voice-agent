@@ -31,7 +31,7 @@ from typing import Callable
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from . import actions, conversation, llm, personalize, pipeline, turn
+from . import actions, answers, conversation, llm, personalize, pipeline, turn
 from .config import get_settings
 from .incident_admin import IncidentNotFound
 from .incident_sources import IncidentSourceError
@@ -46,7 +46,7 @@ from .incidents import (
     raw_value,
 )
 from .kb import Chunk
-from .prompts import AGENT_SYSTEM_PROMPT
+from .prompts import agent_system_prompt
 from .schemas import ChatResponse, IncidentChoice
 from .tts_text import strip_markdown
 from .voice_limit import enforce_word_cap
@@ -122,6 +122,10 @@ class Tool:
     # Runs before the other tools called in the same step (confirming or cancelling a change
     # must happen even if another call in that step finishes the turn).
     first: bool = False
+    # What this tool lets Genie do for the person, in their terms, for "what can you do?" and for
+    # suggesting what Genie can help with (`capability_summary`). Empty for tools that are only
+    # part of how Genie works (replying, confirming).
+    capability: str = ""
 
     def spec(self) -> dict:
         return {
@@ -239,6 +243,27 @@ def _find_incidents(t: AgentTurn, data: dict) -> Outcome:
 def _list_active_p1s(t: AgentTurn, data: dict) -> Outcome:
     t.used_incidents = True
     return Final(pipeline.run_active_p1_chat(t.question))
+
+
+def _continue_previous_answer(t: AgentTurn, data: dict) -> Outcome:
+    stored = answers.recall()
+    if stored is None:
+        return Observation(
+            "There is no earlier answer to go on with (none lately, or it has expired). "
+            "Answer the question another way."
+        )
+    if stored.kind == "incident":
+        t.used_incidents = True
+    response = pipeline.continue_answer(t.question, stored)
+    if response is None:
+        return Observation(
+            "The earlier answer's sources hold nothing more on that question than was already said."
+        )
+    return Final(response)
+
+
+def _can_continue() -> bool:
+    return answers.enabled()
 
 
 REASONS = ("clarify", "not_found", "cannot_do", "done", "other")
@@ -385,6 +410,7 @@ TOOLS: dict[str, Tool] = {
                 "required": ["query"],
             },
             _search_knowledge_base,
+            capability="answer questions about voice AI from the knowledge base",
         ),
         Tool(
             "get_incident",
@@ -396,6 +422,7 @@ TOOLS: dict[str, Tool] = {
                 "required": ["number"],
             },
             _get_incident,
+            capability="give you the latest on an IT incident",
         ),
         Tool(
             "find_incidents",
@@ -415,6 +442,7 @@ TOOLS: dict[str, Tool] = {
                 "required": ["purpose"],
             },
             _find_incidents,
+            capability="find incidents by what they affect or by state, priority and team",
         ),
         Tool(
             "list_active_p1s",
@@ -422,6 +450,18 @@ TOOLS: dict[str, Tool] = {
             "with a question asking which one.",
             {"type": "object", "properties": {}},
             _list_active_p1s,
+            # Written as it is said: a model-written line with a digit is never spoken.
+            capability="tell you which priority one incidents are active",
+        ),
+        Tool(
+            "continue_previous_answer",
+            "Go on with the last answer from the knowledge base or an incident, when the user asks "
+            "to hear more of it: says what its sources hold beyond what was already said. Ends the "
+            "turn, unless there is no such answer or nothing more to say.",
+            {"type": "object", "properties": {}},
+            _continue_previous_answer,
+            available=_can_continue,
+            capability="go into more detail on my last answer",
         ),
         Tool(
             "respond",
@@ -481,6 +521,7 @@ TOOLS: dict[str, Tool] = {
             },
             _propose_change,
             available=_can_act,
+            capability="change an incident or add a work note once you confirm",
         ),
         Tool(
             "confirm_pending_action",
@@ -517,6 +558,10 @@ def _user_text(t: AgentTurn, tools: list[Tool]) -> str:
             f"A change is waiting for the user's confirmation (expires in {left} seconds): "
             f"{actions.describe(waiting)}"
         )
+    if get_settings().respond_capabilities_enabled:
+        from . import capabilities  # built on this module's TOOLS
+
+        lines.append(f"What Genie can do for this user:\n{capabilities.for_model()}")
     text = "\n".join(lines) + "\n\n"
     if history := conversation.render():
         text += f"Conversation so far:\n{history}\n\n"
@@ -582,7 +627,9 @@ def _loop(t: AgentTurn) -> ChatResponse:
         try:
             resp = _client().converse(
                 modelId=s.agent_model_id,
-                system=[{"text": AGENT_SYSTEM_PROMPT}],
+                system=[
+                    {"text": agent_system_prompt(s.spoken_target_words, s.respond_capabilities_enabled)}
+                ],
                 messages=messages,
                 toolConfig={
                     "tools": config_tools,

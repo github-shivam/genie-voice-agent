@@ -1,0 +1,14 @@
+[
+  {"group": "kb", "q": "How does speech to text work?"},
+  {"group": "kb", "q": "What is barge-in in voice assistants?"},
+  {"group": "kb", "q": "How do I reduce latency in a voice bot?"},
+  {"group": "kb", "q": "What is SSML used for?"},
+  {"group": "kb", "q": "Explain word error rate"},
+  {"group": "kb", "q": "How does voice activity detection work?"},
+  {"group": "incident", "q": "Which P1 incidents are active?"},
+  {"group": "incident", "q": "What's the latest on the payments outage?"},
+  {"group": "incident", "q": "Who is blocking the VPN outage?"},
+  {"group": "incident", "q": "Is the order sync problem resolved?"},
+  {"group": "chat", "q": "What can you do?"},
+  {"group": "chat", "q": "Thanks, that helps"}
+]

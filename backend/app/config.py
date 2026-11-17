@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -50,12 +51,119 @@ class Settings(BaseSettings):
     # Empty model id = canned acknowledgements only, with no model call.
     talker_enabled: bool = True
     talker_model_id: str = "us.anthropic.claude-haiku-5-5"
+    # The acknowledgement is only said if no part of the answer has arrived this long into the
+    # turn, so a fast answer never waits behind "let me look that up". 0 = as soon as it is ready.
+    talker_ack_after_ms: int = 0
+    # An acknowledgement ready later than this no longer sounds like a reaction and is not said.
+    talker_ack_max_delay_ms: int = 2000
+    # Skip the acknowledgement when recent answers have been arriving faster than the gate above:
+    # the TALKER_LATENCY_PERCENTILE of the last TALKER_LATENCY_WINDOW answers (kept in memory per
+    # backend instance), once there are at least TALKER_LATENCY_MIN_SAMPLES of them.
+    talker_ack_adaptive: bool = False
+    talker_latency_window: int = 50
+    talker_latency_percentile: float = 50.0
+    talker_latency_min_samples: int = 5
+    # What any model-written line spoken before or instead of the answer must pass (the
+    # acknowledgement, and the replies and offers added later): at most this many words, none of
+    # these characters (markdown), and no digits.
+    spoken_line_max_words: int = 14
+    spoken_line_forbidden_chars: str = "*#`_[]<>|"
+    # The talker's model writes the small-talk reply (hello, thanks, goodbye, "what can you do?")
+    # in the same call that classifies the message, within these limits and the checks above; the
+    # fixed lines remain for when it is off, slow or writes something unusable. The name is still
+    # added by personalize.py, never by the model.
+    talker_replies_enabled: bool = False
+    talker_reply_max_words: int = 40
+    # The talker model's output limit: 120 was enough for a category and an acknowledgement; a
+    # written reply needs more.
+    talker_max_tokens: int = 200
+    # Give the agent the list of what Genie can do for this person (from the tool registry), so
+    # its replies to out-of-scope questions and things not found can suggest what it can help with.
+    respond_capabilities_enabled: bool = False
     # Start the knowledge-base search while the agent is still deciding.
     speculative_retrieval: bool = True
+
+    # Semantic end of turn (eot.py): in voice mode a small model judges, from the words heard so
+    # far and the conversation, whether the person has finished speaking, and the browser commits
+    # the turn after a pause that fits: short when they have finished, long when they are mid-thought.
+    # Off = the fixed pause below, as before. The browser gets these values with its Scribe token.
+    eot_enabled: bool = False
+    eot_model_id: str = ""  # empty = TALKER_MODEL_ID
+    # The pause the browser waits before sending, from "surely finished" to "surely not finished".
+    eot_min_silence_ms: int = 500
+    eot_max_silence_ms: int = 2500
+    # The pause when the detector is off, slow or failed (Scribe's own pause detection).
+    eot_fallback_silence_ms: int = 800
+    # At or above this probability of having finished, the shortest pause is used.
+    eot_complete_threshold: float = 0.7
+    # The words heard must stop changing for this long before the detector is asked.
+    eot_stable_ms: int = 250
+    # An answer from the detector later than this is not waited for: the fixed pause is used.
+    # Measured with Haiku on Bedrock: median about 1.2 s, so a shorter timeout mostly falls back.
+    eot_timeout_ms: int = 1500
+    eot_max_tokens: int = 60
+    # With VITE_VOICE_BARGE_IN on, something said while Genie works on a question (and nothing is
+    # playing) is judged by a small model (empty = TALKER_MODEL_ID): it goes on with that question
+    # (merged into it), is a new question (replaces it) or cancels it. Off, slow or failing = a new
+    # question, as before.
+    voice_relation_enabled: bool = False
+    voice_relation_model_id: str = ""
+    voice_relation_timeout_ms: int = 1500
+    voice_relation_max_tokens: int = 60
+    # Per-IP cap on the turn-taking model calls (end of turn, and what a remark while Genie works
+    # means), for the tester. They are not questions, so they never count against the hourly limit.
+    turn_taking_rate_limit_per_minute: int = 120
+    # Threads for those calls, apart from the chat threads.
+    turn_taking_workers: int = 8
+    # A question abandoned because the person kept talking (the browser merged the two halves and
+    # resent them as one) is not counted against the tester's hourly limit, if the backend saw it
+    # abandoned before any answer and the merged question arrives within this time.
+    quota_continuation_ttl_secs: int = 120
 
     retrieval_top_k: int = 5
     min_relevance_score: float = 0.35
     voice_max_words: int = 50
+    # What the models are asked to keep the spoken answer to: a conversational turn, well under
+    # the hard cap above, so the person can steer with a follow-up instead of sitting through a
+    # monologue.
+    spoken_target_words: int = 25
+    # The answer models may end the spoken answer with one short offer of a next step that the
+    # passages or the record hold but the spoken answer did not say ("Want the troubleshooting
+    # steps?"). It is added in code, only if it passes the line checks and the whole stays within
+    # VOICE_MAX_WORDS.
+    spoken_follow_up_enabled: bool = False
+    spoken_follow_up_max_words: int = 10
+    # The agent may go on with the last grounded answer ("tell me more", "go on"): the answer
+    # model is given the same passages (or the incident, read again) and what was already said,
+    # and says what comes next. The last grounded answer is kept per account in this DynamoDB
+    # table (partition key 'user_id' String, TTL on 'expires_at'; scripts/seed_incidents.py
+    # creates it) for this long.
+    continue_answer_enabled: bool = False
+    continue_answer_ttl_secs: int = 600
+    answer_memory_table: str = "genie_answer_memory"
+
+    # The conversation the models see (conversation.py). The browser sends its recent turns; the
+    # backend keeps the newest that fit this many tokens (estimated as characters divided by
+    # HISTORY_CHARS_PER_TOKEN), no single turn over HISTORY_TURN_TOKEN_LIMIT. The defaults match the
+    # old six turns of up to 600 characters.
+    history_token_budget: int = 900
+    history_turn_token_limit: int = 150
+    history_chars_per_token: float = Field(default=4.0, gt=0)
+    # For an answer that was spoken in voice mode, show the models what was said aloud (and that a
+    # longer written answer was on screen) instead of the written answer.
+    history_spoken_for_voice: bool = False
+    # Turns that no longer fit are folded into a short summary written by a small model (empty =
+    # TALKER_MODEL_ID), for reference only, like the rest of the conversation. It is made in the
+    # background and kept in memory (HISTORY_SUMMARY_CACHE_SIZE summaries per backend instance), so
+    # it is never waited for and not rewritten every turn.
+    history_summary_enabled: bool = False
+    history_summary_model_id: str = ""
+    history_summary_max_words: int = 80
+    history_summary_max_tokens: int = 300
+    history_summary_cache_size: int = 256
+    # Threads for work done off the answer's path: making summaries, and remembering answers for
+    # "tell me more" (each has its own pool of this size).
+    background_workers: int = 2
     # Voice turns only: speak the answer a sentence at a time, as the model writes it, instead of
     # after the whole spoken field. Faster to start, but a sentence already spoken can no longer be
     # rewritten, so the spoken answer is then whole sentences cut at VOICE_MAX_WORDS.

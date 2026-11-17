@@ -30,6 +30,49 @@ def _loads(raw: str) -> str:
         return ""
 
 
+def scan_string_arrays(buf: str) -> dict[str, tuple[list[str], bool]]:
+    """The top-level fields of a possibly unfinished JSON object whose value is an array, each
+    with the string elements that have fully arrived, in order, and whether the array is closed.
+
+    An element still being written is not reported, so each reported element is final. Elements
+    that are not strings are skipped.
+    """
+    arrays: dict[str, tuple[list[str], bool]] = {}
+    depth = 0
+    key = None
+    current: str | None = None  # the top-level key whose array is open
+    for m in _TOKEN.finditer(buf):
+        kind, tok = m.lastgroup, m.group()
+        if kind == "str":
+            if depth == 1:
+                if key is None:
+                    key = _loads(tok[1:-1])
+                else:
+                    key = None  # a string value
+            elif depth == 2 and current is not None:
+                arrays[current][0].append(_loads(tok[1:-1]))
+        elif kind == "lit":
+            if depth == 1:
+                key = None
+        elif tok == "[":
+            depth += 1
+            if depth == 2 and key is not None:
+                current = key
+                arrays[current] = ([], False)
+        elif tok == "{":
+            depth += 1
+        elif tok in "}]":
+            if tok == "]" and depth == 2 and current is not None:
+                arrays[current] = (arrays[current][0], True)
+                current = None
+            depth -= 1
+            if depth == 1:
+                key = None
+        elif depth == 1:  # a comma between fields
+            key = None
+    return arrays
+
+
 def scan_object(buf: str) -> tuple[dict, tuple[str, str] | None]:
     """Return (complete, partial) for a possibly unfinished JSON object.
 

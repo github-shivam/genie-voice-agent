@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { sttToken } from "../api.js";
+import { createEndOfTurn } from "../turnTaking.js";
 
+// Scribe's own pause before it commits a turn, when the backend sends no turn-taking settings.
+const DEFAULT_SILENCE_SECS = 0.8;
 // How long to wait for the final transcript after the user taps stop.
 const COMMIT_WAIT_MS = 3000;
 // A transcript that repeats one already sent this recently is the late twin of a tap-to-send.
@@ -53,12 +56,20 @@ function takePrefetched() {
 // echo cancellation start over every time, which is when Genie's own voice leaked in the most.
 // The server's voice activity detection ends a turn after a pause; tapping stop ends it early.
 //
-// onCommitted(text): the final transcript for a turn.
+//
+// End of turn: when the backend has end-of-turn detection on (EOT_ENABLED, sent with the token),
+// the turn is not ended by a fixed pause. Once the words stop changing, `predictEndOfTurn(text,
+// signal)` asks the backend whether the person has finished, and the turn is committed after the
+// pause that fits (short when finished, long mid-thought). Scribe's own pause detection is then set
+// to the longest pause, as a backstop. If the backend is slow or fails, the fixed pause is used.
+//
+// onCommitted(text, { speechEndedAt }): the final transcript for a turn, and about when the person
+//   stopped talking (when the words last changed), for timing.
 // onFallback(): realtime could not start (token, microphone or connection problem
 //   before any audio was sent); the caller should use the record-and-upload path.
 // onError(message, recoverable): the connection was lost or a turn failed. `recoverable` is true
 //   when simply listening again is fine; an empty message then means "reconnect without a notice".
-export function useRealtimeScribe({ onCommitted, onFallback, onError }) {
+export function useRealtimeScribe({ onCommitted, onFallback, onError, predictEndOfTurn }) {
   const [listening, setListening] = useState(false);
   const [partial, setPartial] = useState("");
   // False from the start until the server session is open and the mic is streaming.
@@ -71,8 +82,11 @@ export function useRealtimeScribe({ onCommitted, onFallback, onError }) {
   const attemptRef = useRef(0); // bumped by every start and cancel, so a stale start gives up
   const lastSentRef = useRef({ text: "", at: 0 });
   const closesRef = useRef([]); // when the server last ended the session, to spot a reconnect loop
+  const endOfTurnRef = useRef(null); // decides when to commit, when end-of-turn detection is on
+  const turnTakingRef = useRef(null); // the backend's turn-taking settings, from the token
+  const changedAtRef = useRef(0); // when the partial transcript last changed
   const handlers = useRef({});
-  handlers.current = { onCommitted, onFallback, onError };
+  handlers.current = { onCommitted, onFallback, onError, predictEndOfTurn };
 
   function clearPartial() {
     partialRef.current = "";
@@ -82,6 +96,8 @@ export function useRealtimeScribe({ onCommitted, onFallback, onError }) {
   function teardown() {
     clearTimeout(timerRef.current);
     timerRef.current = null;
+    endOfTurnRef.current?.reset();
+    endOfTurnRef.current = null;
     const conn = connRef.current;
     connRef.current = null;
     try {
@@ -98,10 +114,12 @@ export function useRealtimeScribe({ onCommitted, onFallback, onError }) {
   function deliver(text) {
     clearTimeout(timerRef.current);
     timerRef.current = null;
+    endOfTurnRef.current?.reset();
+    const speechEndedAt = changedAtRef.current || Date.now();
     clearPartial();
     if (!text) return;
     lastSentRef.current = { text: normalize(text), at: Date.now() };
-    handlers.current.onCommitted(text);
+    handlers.current.onCommitted(text, { speechEndedAt });
   }
 
   function fail(e) {
@@ -146,10 +164,11 @@ export function useRealtimeScribe({ onCommitted, onFallback, onError }) {
     }
     startingRef.current = false;
     if (attemptRef.current !== attempt) return; // cancelled while the token was loading
-    const [{ token, language_code, keyterms }, { CommitStrategy, RealtimeEvents, Scribe }] = loaded;
+    const [{ token, language_code, keyterms, turn_taking }, { CommitStrategy, RealtimeEvents, Scribe }] =
+      loaded;
 
     try {
-      connect(token, language_code, keyterms, { CommitStrategy, RealtimeEvents, Scribe });
+      connect(token, language_code, keyterms, turn_taking, { CommitStrategy, RealtimeEvents, Scribe });
     } catch (e) {
       // Connecting can throw at once (no microphone API, a bad option). Undo `listening` and any
       // half-open connection, so the caller's fallback to record-and-upload can start.
@@ -158,34 +177,63 @@ export function useRealtimeScribe({ onCommitted, onFallback, onError }) {
     }
   }
 
-  function connect(token, language_code, keyterms, { CommitStrategy, RealtimeEvents, Scribe }) {
+  function connect(token, language_code, keyterms, turnTaking, { CommitStrategy, RealtimeEvents, Scribe }) {
+    turnTakingRef.current = turnTaking || null;
+    const semantic = !!(turnTaking?.enabled && handlers.current.predictEndOfTurn);
+    const silenceSecs = turnTaking
+      ? (semantic ? turnTaking.max_silence_ms : turnTaking.fallback_silence_ms) / 1000
+      : DEFAULT_SILENCE_SECS;
     const conn = Scribe.connect({
       token,
       modelId: "scribe_v2_realtime",
       commitStrategy: CommitStrategy.VAD,
-      // Shorter pause before the turn is committed; this is added to every reply.
-      vadSilenceThresholdSecs: 0.8,
+      // The pause before Scribe commits a turn by itself; this is added to every reply. With
+      // end-of-turn detection it is only the backstop, and turns are committed by `endOfTurn`.
+      vadSilenceThresholdSecs: silenceSecs,
       languageCode: language_code || undefined,
       keyterms: keyterms?.length ? keyterms : undefined,
       noVerbatim: true,
       microphone: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
     connRef.current = conn;
-    console.info("[voice] microphone and Scribe session opened");
+    console.info(
+      `[voice] microphone and Scribe session opened (${semantic ? "semantic end of turn" : "fixed pause"})`,
+    );
+    endOfTurnRef.current = semantic
+      ? createEndOfTurn({
+          predict: (text, signal) => handlers.current.predictEndOfTurn(text, signal),
+          commit: () => {
+            if (connRef.current !== conn) return;
+            try {
+              conn.commit();
+            } catch {
+              // the connection is closing; Scribe's own pause detection or the next turn takes over
+            }
+          },
+          stableMs: turnTaking.stable_ms,
+          timeoutMs: turnTaking.timeout_ms,
+          fallbackMs: turnTaking.fallback_silence_ms,
+          onDecision: ({ waitMs, source, tookMs }) =>
+            console.info(`[voice] end of turn: wait ${waitMs} ms (${source}, decided in ${tookMs} ms)`),
+        })
+      : null;
 
     conn.on(RealtimeEvents.SESSION_STARTED, () => setReady(true));
     conn.on(RealtimeEvents.AUDIO_STARTED, () => {
       audioStartedRef.current = true;
     });
     conn.on(RealtimeEvents.PARTIAL_TRANSCRIPT, (m) => {
+      if (m.text !== partialRef.current) changedAtRef.current = Date.now();
       partialRef.current = m.text;
       setPartial(m.text);
+      endOfTurnRef.current?.partial(m.text);
     });
     conn.on(RealtimeEvents.COMMITTED_TRANSCRIPT, (m) => {
       const text = m.text.trim();
       const last = lastSentRef.current;
       // The same words arriving again right after a tap-to-send already went out are not a new turn.
       if (text && normalize(text) === last.text && Date.now() - last.at < DUPLICATE_WINDOW_MS) {
+        endOfTurnRef.current?.reset();
         clearPartial();
         return;
       }
@@ -243,5 +291,9 @@ export function useRealtimeScribe({ onCommitted, onFallback, onError }) {
 
   useEffect(() => () => teardown(), []);
 
-  return { listening, ready, partial, start, stop, cancel, setMicMuted, micTrack };
+  // The backend's turn-taking settings for this session ({ relation_enabled, relation_timeout_ms,
+  // ... }), or null before a session has started.
+  const turnTaking = () => turnTakingRef.current;
+
+  return { listening, ready, partial, start, stop, cancel, setMicMuted, micTrack, turnTaking };
 }

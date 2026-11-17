@@ -1,16 +1,25 @@
 import { describe, expect, it } from "vitest";
+import { HISTORY_SEND_MAX_CHARS, HISTORY_SEND_TURNS } from "./config.js";
 import { chatHistory, INTERRUPTED_NOTE } from "./history.js";
 
 const user = (id, text) => ({ id, role: "user", text });
 const genie = (id, text, extra = {}) => ({ id, role: "assistant", text, ...extra });
 
 describe("chatHistory", () => {
-  it("sends the last turns, trimmed, without errors or empty messages", () => {
+  it("sends the turns, trimmed, without errors or empty messages", () => {
     const messages = [user(1, " hi "), { id: 2, role: "error", text: "boom" }, genie(3, "  "), genie(4, "Hello.")];
     expect(chatHistory(messages)).toEqual([
       { role: "user", text: "hi" },
       { role: "assistant", text: "Hello." },
     ]);
+  });
+
+  it("sends the recent turns and leaves the budget to the backend", () => {
+    const many = Array.from({ length: 50 }, (_, i) => user(i, `q${i}`));
+    const sent = chatHistory(many);
+    expect(sent).toHaveLength(HISTORY_SEND_TURNS);
+    expect(sent.at(-1).text).toBe("q49");
+    expect(HISTORY_SEND_TURNS).toBeLessThanOrEqual(40); // what the backend accepts
   });
 
   it("tells the model that an interrupted answer was cut off", () => {
@@ -19,10 +28,10 @@ describe("chatHistory", () => {
     expect(history[1].text).toContain("[The user interrupted this answer while it was being spoken.]");
   });
 
-  it("never cuts the note off, however long the answer is", () => {
-    const history = chatHistory([genie(1, "word ".repeat(500), { interrupted: true })]);
+  it("never cuts the note off, and stays within what the backend accepts", () => {
+    const history = chatHistory([genie(1, "word ".repeat(2000), { interrupted: true })]);
     expect(history[0].text.endsWith(INTERRUPTED_NOTE)).toBe(true);
-    expect(history[0].text.length).toBeLessThan(600 + INTERRUPTED_NOTE.length + 1);
+    expect(history[0].text.length).toBeLessThanOrEqual(HISTORY_SEND_MAX_CHARS);
   });
 
   it("marks the answer being cut off by the question this history is for", () => {
@@ -34,5 +43,30 @@ describe("chatHistory", () => {
   it("only ever marks assistant messages", () => {
     const history = chatHistory([{ ...user(1, "q"), interrupted: true }]);
     expect(history[0].text).toBe("q");
+  });
+
+  it("sends what was said aloud for an answer spoken in voice mode", () => {
+    const written = "**Barge-in** lets callers interrupt.\n\n- Detect speech";
+    const history = chatHistory([genie(1, written, { voice: true, spoken: "Barge-in lets callers interrupt." })]);
+    expect(history[0]).toEqual({
+      role: "assistant",
+      text: written,
+      spoken: "Barge-in lets callers interrupt.",
+      detail: true,
+    });
+  });
+
+  it("says when nothing more was shown than was said", () => {
+    const history = chatHistory([genie(1, "Hi there.", { voice: true, spoken: "Hi there." })]);
+    expect(history[0].detail).toBe(false);
+  });
+
+  it("adds the interruption note to what was said aloud too", () => {
+    const history = chatHistory([genie(1, "Long.", { voice: true, spoken: "Short.", interrupted: true })]);
+    expect(history[0].spoken).toBe("Short." + INTERRUPTED_NOTE);
+  });
+
+  it("sends no spoken text for typed chat", () => {
+    expect(chatHistory([genie(1, "Answer.", { spoken: "Answer." })])[0]).toEqual({ role: "assistant", text: "Answer." });
   });
 });

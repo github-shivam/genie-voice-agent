@@ -79,6 +79,41 @@ export async function sttToken() {
   return res.json();
 }
 
+// Has the person finished speaking? `partial` is what has been heard of the turn so far and
+// `history` the earlier turns. Resolves with { probability, wait_ms, source }: how long a pause to
+// wait for before sending the turn. Never needs retrying: the backend answers with its fixed pause
+// when its model is off or slow.
+export async function endOfTurn(partial, history, signal) {
+  const res = await fetch("/api/voice/end-of-turn", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ partial, history }),
+    signal,
+  });
+  if (!res.ok) throw await failure(res, "Could not check the end of the turn");
+  return res.json();
+}
+
+// Something said while Genie works on `previous`: does it go on with that question, ask a new one or
+// cancel it? Resolves with { relation: "continuation" | "new_question" | "cancel", source }. The
+// backend answers "new_question" when its model is off or slow.
+export async function voiceRelation(previous, utterance, history, signal) {
+  const res = await fetch("/api/voice/relation", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ previous, utterance, history }),
+    signal,
+  });
+  if (!res.ok) throw await failure(res, "Could not tell what that meant");
+  return res.json();
+}
+
+// A new id for a chat request.
+export function newRequestId() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  return `r${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 // Asks a question and reports the answer while the model writes it.
 //
 // `incidentContext` is the incident number from the previous answer, so a follow-up such
@@ -100,11 +135,16 @@ export async function sttToken() {
 //
 // `sinceName` is how many questions ago Genie last used the person's name, and `localHour` the
 // browser's hour (0 to 23); the backend uses them to decide when a name or "good morning" fits.
+//
+// `requestId` names this request. `continues` is the id of an earlier request this one replaces
+// because the person kept talking after a pause (its question is the first part of this one); the
+// backend then does not count the earlier one against the hourly limit, if it was abandoned before
+// anything was answered.
 export async function chatStream(
   message,
   incidentContext,
   history,
-  { voice, signal, sinceName, localHour, onSay, onSpoken, onSpokenPart, onAnswer },
+  { voice, signal, sinceName, localHour, requestId, continues, onSay, onSpoken, onSpokenPart, onAnswer },
 ) {
   const res = await fetch("/api/chat/stream", {
     method: "POST",
@@ -116,6 +156,8 @@ export async function chatStream(
       voice: !!voice,
       since_name: sinceName,
       local_hour: localHour,
+      request_id: requestId || null,
+      continues: continues || null,
     }),
     signal,
   });

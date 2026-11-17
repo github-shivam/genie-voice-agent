@@ -2,10 +2,16 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
+# A request id made by the browser (a UUID, or anything similar).
+REQUEST_ID = r"^[A-Za-z0-9-]{8,64}$"
 
 class HistoryTurn(BaseModel):
     role: Literal["user", "assistant"]
     text: str = Field(max_length=4000)
+    # For an answer spoken in voice mode: what was said aloud, and whether a longer written
+    # answer was shown as well. The backend decides which the models see (conversation.py).
+    spoken: str | None = Field(default=None, max_length=4000)
+    detail: bool = False
 
 
 class ChatRequest(BaseModel):
@@ -15,7 +21,7 @@ class ChatRequest(BaseModel):
     # Incident discussed in the previous answer, so follow-ups need not repeat its number.
     incident_context: str | None = Field(default=None, pattern=r"^INC\d{7}$")
     # Earlier turns, oldest first, so follow-ups such as "tell me more" make sense. The
-    # backend keeps only the most recent few (see conversation.py).
+    # backend keeps the newest that fit its token budget (see conversation.py).
     history: list[HistoryTurn] = Field(default_factory=list, max_length=40)
     # A spoken conversation: the talking agent may acknowledge the question, handle small talk
     # and narrate long waits (only on /api/chat/stream).
@@ -25,6 +31,49 @@ class ChatRequest(BaseModel):
     # decides "good morning" or "good evening".
     since_name: int = Field(default=99, ge=0, le=999)
     local_hour: int | None = Field(default=None, ge=0, le=23)
+    # The browser's id for this request, and, when the person kept talking after a pause, the id
+    # of the request this one replaces (its question is the first half of this one). See quota.py.
+    request_id: str | None = Field(default=None, pattern=REQUEST_ID)
+    continues: str | None = Field(default=None, pattern=REQUEST_ID)
+
+
+class EndOfTurnRequest(BaseModel):
+    # What Scribe has heard of the turn so far.
+    partial: str = Field(min_length=1, max_length=2000)
+    history: list[HistoryTurn] = Field(default_factory=list, max_length=40)
+
+
+class EndOfTurnResponse(BaseModel):
+    # How likely the person has finished speaking (null when the detector is off or failed).
+    probability: float | None = None
+    # How long a pause, in ms, the browser should wait for before sending the turn.
+    wait_ms: int
+    source: Literal["model", "fallback", "off"]
+
+
+class TurnTakingConfig(BaseModel):
+    """What the browser needs to run end-of-turn detection, and to ask what a remark made while
+    Genie works means (all from config.py)."""
+
+    enabled: bool
+    stable_ms: int
+    timeout_ms: int
+    fallback_silence_ms: int
+    max_silence_ms: int
+    relation_enabled: bool = False
+    relation_timeout_ms: int = 0
+
+
+class RelationRequest(BaseModel):
+    # The question Genie is working on, and what the person said while it did.
+    previous: str = Field(min_length=1, max_length=2000)
+    utterance: str = Field(min_length=1, max_length=2000)
+    history: list[HistoryTurn] = Field(default_factory=list, max_length=40)
+
+
+class RelationResponse(BaseModel):
+    relation: Literal["continuation", "new_question", "cancel"]
+    source: Literal["model", "fallback", "off"]
 
 
 class Source(BaseModel):
@@ -186,3 +235,4 @@ class SttTokenResponse(BaseModel):
     token: str
     language_code: str | None = None
     keyterms: list[str] = []
+    turn_taking: TurnTakingConfig | None = None

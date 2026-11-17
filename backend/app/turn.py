@@ -33,6 +33,9 @@ class TurnState:
         self.cancelled = threading.Event()
         self.finished = threading.Event()  # the turn is over; background talking stops
         self.abandoned = threading.Event()  # the browser went away; nothing more is to be sent
+        # Someone has started answering, or nobody is listening any more: a filler line waiting
+        # for its moment need not wait.
+        self.answered = threading.Event()
         self.started = clock()
 
     def claim(self, who: str) -> bool:
@@ -40,6 +43,7 @@ class TurnState:
         with self.lock:
             if self.owner is None:
                 self.owner = who
+                self.answered.set()
                 if who == "talker":
                     self.cancelled.set()
             return self.owner == who
@@ -50,6 +54,7 @@ class TurnState:
         self.abandoned.set()
         self.cancelled.set()
         self.finished.set()
+        self.answered.set()
 
     def elapsed(self) -> float:
         """Seconds since the turn started."""

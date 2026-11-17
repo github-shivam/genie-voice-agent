@@ -1,3 +1,4 @@
+from app import capabilities
 import json
 import threading
 
@@ -373,7 +374,7 @@ def test_the_canned_fallback_can_use_the_name_when_it_is_due(monkeypatch):
         ("goodbye", 0, "Goodbye, Shivam! Have a great day."),
         ("thanks", 5, "You're welcome, Shivam! Ask me anything else whenever you like."),
         ("thanks", 1, CHAT_REPLIES["thanks"]),
-        ("capabilities", 99, CHAT_REPLIES["capabilities"]),
+        ("capabilities", 99, capabilities.reply()),
     ],
 )
 def test_small_talk_replies_use_the_name_where_it_belongs(monkeypatch, category, since_name, expected):

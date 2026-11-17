@@ -2,6 +2,8 @@ import re
 from typing import Callable
 
 from . import turn
+from .config import get_settings
+from .spoken_line import check_spoken_line
 
 
 def word_count(text: str) -> int:
@@ -23,6 +25,17 @@ def truncate_to_sentences(text: str, limit: int) -> str:
         return " ".join(kept)
     # Even the first sentence is too long: cut words and end cleanly.
     return " ".join(text.split()[:limit]).rstrip(",;:") + "."
+
+
+def with_follow_up(spoken: str, follow_up: str, limit: int) -> str:
+    """`spoken` with the model's follow-up offer after it, when the offer passes the line checks
+    (at most SPOKEN_FOLLOW_UP_MAX_WORDS, no markdown, no digits) and the whole stays within `limit`.
+    Otherwise `spoken` alone: the answer is never cut to make room for an offer."""
+    offer = check_spoken_line(follow_up, max_words=get_settings().spoken_follow_up_max_words)
+    spoken = spoken.strip()
+    if not offer or not spoken or word_count(spoken) + word_count(offer) > limit:
+        return spoken
+    return f"{spoken} {offer}"
 
 
 def enforce_word_cap(spoken: str, limit: int, shorten: Callable[[str, int], str]) -> str:

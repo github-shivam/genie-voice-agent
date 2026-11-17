@@ -1,0 +1,74 @@
+{
+  "end_of_turn": [
+    {"partial": "How does speech to text work?", "complete": true},
+    {"partial": "how does speech to text work", "complete": true},
+    {"partial": "What's the latest on the payments outage", "complete": true},
+    {"partial": "Which P1 incidents are active", "complete": true},
+    {"partial": "yes", "complete": true, "history": "p1_listing"},
+    {"partial": "the second one", "complete": true, "history": "p1_listing"},
+    {"partial": "go on", "complete": true, "history": "kb_stt"},
+    {"partial": "thanks", "complete": true},
+    {"partial": "Explain word error rate", "complete": true},
+    {"partial": "is it resolved", "complete": true, "history": "incident_payments"},
+    {"partial": "How does", "complete": false},
+    {"partial": "What is the difference between", "complete": false},
+    {"partial": "Can you tell me about the", "complete": false},
+    {"partial": "I want to know how latency and", "complete": false},
+    {"partial": "What's the status of the incident that's affecting", "complete": false},
+    {"partial": "so the thing I'm wondering is", "complete": false},
+    {"partial": "how do I make transcription more accurate for", "complete": false},
+    {"partial": "Which teams are", "complete": false, "history": "incident_payments"},
+    {"partial": "and also", "complete": false, "history": "kb_stt"},
+    {"partial": "Tell me about barge-in and", "complete": false}
+  ],
+  "relation": [
+    {"previous": "What is the difference between", "utterance": "batch and streaming speech to text", "relation": "continuation"},
+    {"previous": "What's the latest on the", "utterance": "payments outage", "relation": "continuation"},
+    {"previous": "Who is blocking the VPN outage?", "utterance": "and how long until it's fixed", "relation": "continuation"},
+    {"previous": "What's the latest on the payments outage?", "utterance": "sorry, I mean the VPN one", "relation": "continuation"},
+    {"previous": "How does speech to text work?", "utterance": "in noisy rooms especially", "relation": "continuation"},
+    {"previous": "How does speech to text work?", "utterance": "actually, which P1s are active?", "relation": "new_question"},
+    {"previous": "What is SSML used for?", "utterance": "what's word error rate", "relation": "new_question"},
+    {"previous": "Is the order sync problem resolved?", "utterance": "how do I reduce latency in a voice bot", "relation": "new_question"},
+    {"previous": "Explain word error rate", "utterance": "never mind", "relation": "cancel"},
+    {"previous": "What's the latest on the payments outage?", "utterance": "stop, forget it", "relation": "cancel"},
+    {"previous": "How do I reduce latency in a voice bot?", "utterance": "cancel that", "relation": "cancel"},
+    {"previous": "Which P1 incidents are active?", "utterance": "oh wait, don't worry about it", "relation": "cancel"}
+  ],
+  "talker_reply": [
+    {"q": "hello", "category": "greeting"},
+    {"q": "hey genie, how are you?", "category": "greeting"},
+    {"q": "thanks, that's all I needed", "category": ["thanks", "goodbye"]},
+    {"q": "bye for now", "category": "goodbye"},
+    {"q": "what can you do?", "category": "capabilities"},
+    {"q": "what sort of things can I ask you", "category": "capabilities"},
+    {"q": "What's the latest on the payments outage?", "category": "question"},
+    {"q": "tell me more", "category": "question"}
+  ],
+  "summary": [
+    {
+      "name": "incidents then kb",
+      "turns": [
+        {"role": "user", "text": "Which P1s are active?"},
+        {"role": "assistant", "text": "There are three active P1 incidents: Payments API returning 503 errors; Global VPN outage; Order sync to warehouse failing. Which one do you want an update on?"},
+        {"role": "user", "text": "the VPN one"},
+        {"role": "assistant", "text": "This incident is blocked by the Identity-Team, who must re-sync the RADIUS trust store before the new certificate can be deployed to Region 2."},
+        {"role": "user", "text": "ok and what is barge-in?"},
+        {"role": "assistant", "text": "Barge-in lets callers interrupt the assistant while it is speaking."}
+      ],
+      "mentions": ["VPN", "barge-in"],
+      "never": ["resolved", "Payments-L2"]
+    },
+    {
+      "name": "kb only",
+      "turns": [
+        {"role": "user", "text": "How do I reduce latency in a voice bot?"},
+        {"role": "assistant", "text": "Stream every stage, tune end-of-speech detection and keep prompts short."},
+        {"role": "user", "text": "what about word error rate"},
+        {"role": "assistant", "text": "Word error rate measures how many words speech recognition gets wrong."}
+      ],
+      "mentions": ["latency", "word error rate"],
+      "never": ["incident"]
+    }
+  ]
+}

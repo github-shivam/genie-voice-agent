@@ -5,7 +5,8 @@ Run from the backend folder:
     python -m scripts.seed_incidents --reset    # delete the sample incidents and notes, then reload
 
 It also creates the table for changes the agent proposed and the person has not confirmed yet
-(AGENT_ACTIONS_TABLE, partition key 'user_id', with TTL on 'expires_at'), which starts empty.
+(AGENT_ACTIONS_TABLE, partition key 'user_id', with TTL on 'expires_at'), and the one for each
+account's last grounded answer (ANSWER_MEMORY_TABLE, the same keys), which both start empty.
 
 Only the sample incidents (INC0010001 to INC0010005) are ever touched; other items in the
 tables are left alone. Needs dynamodb:CreateTable, DescribeTable, DescribeTimeToLive,
@@ -85,6 +86,8 @@ def main() -> int:
         ensure_table(dynamodb, s.journal_table, [("element_id", "HASH"), ("sort_key", "RANGE")])
         ensure_table(dynamodb, s.agent_actions_table, [("user_id", "HASH")])
         ensure_ttl(dynamodb, s.agent_actions_table, "expires_at")
+        ensure_table(dynamodb, s.answer_memory_table, [("user_id", "HASH")])
+        ensure_ttl(dynamodb, s.answer_memory_table, "expires_at")
         incident_table = dynamodb.Table(s.incident_table)
         journal_table = dynamodb.Table(s.journal_table)
 
