@@ -16,18 +16,18 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Callable
 
-from . import actions, conversation, personalize
+from . import actions, capabilities, conversation, personalize
 from .config import get_settings
 from .llm import _client
 from .prompts import (
     CANNED_ACKS,
     CANNED_ACKS_NAMED,
-    CHAT_REPLIES,
     NARRATION,
-    SUBMIT_TALK_TOOL,
     TALKER_SYSTEM_PROMPT,
     WAITING_LINE_NAMED,
     WAITING_LINES,
+    talk_tool,
+    talker_system_prompt,
 )
 from .schemas import ChatResponse
 from .spoken_line import check_spoken_line
@@ -80,6 +80,7 @@ def worker_latency() -> WorkerLatency:
 class TalkerTurn:
     category: str
     ack: str = ""
+    reply: str = ""  # the model's small-talk reply, not yet checked (TALKER_REPLIES_ENABLED)
 
 
 def classify_turn(
@@ -91,9 +92,11 @@ def classify_turn(
 
     Raises the usual boto errors if the call fails; `Talker.run` falls back to canned lines.
     """
-    model_id = get_settings().talker_model_id
+    s = get_settings()
+    model_id = s.talker_model_id
     if not model_id:
         return None
+    replies = s.talker_replies_enabled
     user_text = f"Previous incident discussed: {previous_incident or 'none'}\n\n"
     if waiting := actions.pending():
         user_text += f"A change is waiting for the user's confirmation: {actions.describe(waiting)}\n\n"
@@ -105,13 +108,19 @@ def classify_turn(
     if history := conversation.render():
         user_text += f"Conversation so far:\n{history}\n\n"
     user_text += f"Message: {question}"
+    if replies:
+        system = talker_system_prompt(
+            capabilities.for_talker(), s.talker_reply_max_words, personalize.current().part
+        )
+    else:
+        system = TALKER_SYSTEM_PROMPT
     resp = _client().converse(
         modelId=model_id,
-        system=[{"text": TALKER_SYSTEM_PROMPT}],
+        system=[{"text": system}],
         messages=[{"role": "user", "content": [{"text": user_text}]}],
-        toolConfig={"tools": [SUBMIT_TALK_TOOL], "toolChoice": {"tool": {"name": "talk"}}},
+        toolConfig={"tools": [talk_tool(replies)], "toolChoice": {"tool": {"name": "talk"}}},
         # No temperature: Claude 5 models reject it. The forced tool call keeps the output structured.
-        inferenceConfig={"maxTokens": 120},
+        inferenceConfig={"maxTokens": s.talker_max_tokens},
     )
     for block in resp["output"]["message"]["content"]:
         tool = block.get("toolUse")
@@ -120,7 +129,8 @@ def classify_turn(
             category = data.get("category")
             if category not in CATEGORIES:
                 return None
-            return TalkerTurn(category=category, ack=str(data.get("ack") or ""))
+            reply = str(data.get("reply") or "") if replies else ""
+            return TalkerTurn(category=category, ack=str(data.get("ack") or ""), reply=reply)
     return None
 
 
@@ -140,20 +150,39 @@ def canned_ack(question: str, name: str = "") -> str:
     return _pick(CANNED_ACKS, question)
 
 
-def chat_response(category: str, address: personalize.Address | None = None) -> ChatResponse:
-    """The finished response for a turn the talker handled itself. Greetings and goodbyes
-    follow the time of day, and any of them may address the person by name when that is due."""
+# Which personalization moment each kind of small talk is (personalize.COOLDOWNS); "what can you
+# do?" is not a moment for the name.
+REPLY_MOMENTS = {"greeting": "greeting", "goodbye": "goodbye", "thanks": "thanks", "capabilities": None}
+
+
+def check_reply(text: str, name: str = "") -> str:
+    """The model's small-talk reply if it is safe to say, else "": the line checks, up to
+    TALKER_REPLY_MAX_WORDS, and without the person's name (personalize.py adds that)."""
+    return check_spoken_line(text, max_words=get_settings().talker_reply_max_words, name=name)
+
+
+def chat_response(
+    category: str, address: personalize.Address | None = None, reply: str = ""
+) -> ChatResponse:
+    """The finished response for a turn the talker handled itself: `reply` (the model's, already
+    checked) or the fixed line. Greetings and goodbyes follow the time of day, and any of them may
+    address the person by name when that is due; personalize.py decides, never the model."""
     if category == "repeat":
         return ChatResponse(
             answer="", spoken="", grounded=False, sources=[], kind="chat", repeat=True
         )
     address = address or personalize.current()
-    text = {
-        "greeting": personalize.hello_reply,
-        "goodbye": personalize.goodbye_reply,
-        "thanks": personalize.thanks_reply,
-        "capabilities": lambda _: CHAT_REPLIES["capabilities"],
-    }[category](address)
+    if reply:
+        moment = REPLY_MOMENTS[category]
+        text = personalize.addressed(reply, moment, address) if moment else reply
+    else:
+        text = {
+            "greeting": personalize.hello_reply,
+            "goodbye": personalize.goodbye_reply,
+            "thanks": personalize.thanks_reply,
+            # Built from the tool registry, so a new tool is part of it.
+            "capabilities": lambda _: capabilities.reply(),
+        }[category](address)
     return ChatResponse(answer=text, spoken=text, grounded=False, sources=[], kind="chat")
 
 
@@ -187,11 +216,11 @@ class Talker:
         log.info("Talker said (%s) after %d ms: %r", kind, self.state.elapsed_ms(), text)
         return True
 
-    def _take_over(self, category: str) -> None:
+    def _take_over(self, category: str, reply: str = "") -> None:
         """Answer the turn ourselves: small talk or a repeat. The worker is cancelled."""
         if self.state.abandoned.is_set() or not self.state.claim("talker"):
             return  # nobody is listening, or the worker answered first
-        response = chat_response(category, self.address)
+        response = chat_response(category, self.address, reply)
         if response.spoken:
             self.emit({"type": "say", "kind": "chat", "text": response.spoken})
         self.emit({"type": "done", "response": response.model_dump()})
@@ -249,7 +278,12 @@ class Talker:
             if turn and turn.category not in WORKER_CATEGORIES:
                 if name:
                     self.address.give_back()
-                self._take_over(turn.category)
+                reply = ""
+                if turn.reply and turn.category != "repeat":
+                    reply = check_reply(turn.reply, self.address.name)
+                    if not reply:
+                        log.info("Talker's reply failed the checks, using the fixed line")
+                self._take_over(turn.category, reply)
                 return
 
             ack = clean_ack(turn.ack, self.address.name, bool(name)) if turn else ""

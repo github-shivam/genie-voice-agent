@@ -140,9 +140,9 @@ def apologize(*texts: str) -> list[str]:
     return [APOLOGY_PREFIX.format(name=name) + t for t in texts]
 
 
-def addressed(text: str, moment: str) -> str:
+def addressed(text: str, moment: str, address: Address | None = None) -> str:
     """`text` with ", <name>" added before its closing punctuation when that is due."""
-    name = current().take(moment)
+    name = (address or current()).take(moment)
     if not name:
         return text
     stripped = text.rstrip(".?!")

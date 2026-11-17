@@ -7,6 +7,7 @@ Run from the backend folder:
 Groups:
   end_of_turn  has the person finished speaking? (eot.py). One small-model call per case.
   summary      the rolling summary of older turns (summary.py). One small-model call per case.
+  talker_reply small talk the talker writes itself (TALKER_REPLIES_ENABLED). Two calls per case.
 
 Nothing is written anywhere: changing incidents and the incident editor are forced off.
 """
@@ -23,7 +24,7 @@ from pathlib import Path
 os.environ["AGENT_ACTIONS_ENABLED"] = "false"
 os.environ["INCIDENT_ADMIN_ENABLED"] = "false"
 
-from app import conversation, eot  # noqa: E402
+from app import conversation, eot, personalize  # noqa: E402
 from app.config import get_settings  # noqa: E402
 from app.schemas import HistoryTurn  # noqa: E402
 
@@ -126,7 +127,50 @@ def eval_summary(cases: list[dict], workers: int) -> bool:
     return ok == len(cases)
 
 
-GROUPS = {"end_of_turn": eval_end_of_turn, "summary": eval_summary}
+def eval_talker_reply(cases: list[dict], workers: int) -> bool:
+    """Each message is classified twice, without and with TALKER_REPLIES_ENABLED. With it, the
+    category must still be right, and for small talk the reply must pass the checks; the time the
+    talker takes either way is reported, since every voice turn waits for it."""
+    from app import talker
+
+    s = get_settings()
+
+    def run(case, replies):
+        s.talker_replies_enabled = replies
+        start = time.perf_counter()
+        try:
+            got = talker.classify_turn(case["q"])
+        except Exception as e:  # noqa: BLE001
+            return None, 0.0, f"{type(e).__name__}: {e}"
+        return got, (time.perf_counter() - start) * 1000, ""
+
+    ok = 0
+    times = {False: [], True: []}
+    original = s.talker_replies_enabled
+    with personalize.use(personalize.Address(None, hour=10)):
+        for case in cases:
+            results = {replies: run(case, replies) for replies in (False, True)}
+            for replies, (_, ms, _) in results.items():
+                if ms:
+                    times[replies].append(ms)
+            got, _, error = results[True]
+            category = got.category if got else None
+            reply = talker.check_reply(got.reply) if got else ""
+            wanted = case["category"] if isinstance(case["category"], list) else [case["category"]]
+            small_talk = not set(wanted) & set(talker.WORKER_CATEGORIES)
+            passed = category in wanted and (bool(reply) or not small_talk)
+            ok += passed
+            shown = reply if reply or not got else f"REJECTED {got.reply!r}"
+            print(f"  {'ok  ' if passed else 'MISS'} {case['q']!r}: {category} {shown!r} {error}")
+    s.talker_replies_enabled = original
+    print(f"talker_reply: {ok}/{len(cases)} right")
+    for replies in (False, True):
+        if times[replies]:
+            print(f"  talker time, replies {'on ' if replies else 'off'}: median {statistics.median(times[replies]):.0f} ms")
+    return ok == len(cases)
+
+
+GROUPS = {"end_of_turn": eval_end_of_turn, "summary": eval_summary, "talker_reply": eval_talker_reply}
 
 
 def main() -> int:

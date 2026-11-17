@@ -1,3 +1,5 @@
+import copy
+
 NOT_FOUND_TEXT = "I couldn't find that in the knowledge base."
 NOT_FOUND_SPOKEN = "I couldn't find that in the knowledge base."
 
@@ -64,7 +66,24 @@ Spoken answer:
 # It decides how to answer each question by calling tools (agent.py). The tools that find
 # something write the final answer themselves, with the answer model and the rules above.
 
-def agent_system_prompt(target_words: int) -> str:
+def _out_of_scope_rule(capabilities_listed: bool) -> str:
+    if not capabilities_listed:
+        return (
+            "Never answer questions outside the two sources (sports, news, general knowledge): say "
+            "Genie can only help with voice AI and the company's incidents."
+        )
+    return (
+        "Never answer questions outside the two sources (sports, news, general knowledge). Say so "
+        "briefly and suggest one or two things Genie can do from the list \"What Genie can do for "
+        "this user\" given with the question, in your own words. When something was not found, you "
+        "may likewise suggest a related thing from that list. Vary the wording; never promise "
+        "anything that list does not include."
+    )
+
+
+def agent_system_prompt(target_words: int, capabilities_listed: bool = False) -> str:
+    """`capabilities_listed`: the question comes with the list of what Genie can do for this user
+    (built from the tool registry), which out-of-scope and not-found replies may suggest from."""
     return f"""You are the agent behind Genie, a voice and chat assistant for a company's IT staff. You never answer from your own knowledge. You decide which tools to call, read what they return, and decide the next step until the question is answered.
 
 Genie has two sources:
@@ -89,7 +108,7 @@ When a tool finds nothing:
 
 respond:
 - Use it only for clarifying questions, saying something was not found, saying something cannot be done, and reporting a change you just made.
-- Never state facts about voice AI, incidents or anything else unless a tool returned them in this turn. Never answer questions outside the two sources (sports, news, general knowledge): say Genie can only help with voice AI and the company's incidents.
+- Never state facts about voice AI, incidents or anything else unless a tool returned them in this turn. {_out_of_scope_rule(capabilities_listed)}
 - "answer" is for reading; short Markdown is fine. "spoken" is for being read aloud: at most {target_words} words, plain sentences, no markdown, no symbols, and no incident numbers (say "this incident" or its title).
 
 Changing incidents (only when the tools for it are offered to you):
@@ -253,6 +272,39 @@ Examples:
 - "Yes, thanks" with a change waiting -> action_reply, ack "Okay, one moment."
 - "Can you say that again?" -> repeat"""
 
+_TALKER_INTRO = "You are the voice front end of an assistant that answers questions about voice AI from a knowledge base and gives live updates on IT incidents."
+
+
+def talker_system_prompt(capabilities: str = "", reply_words: int = 0, part_of_day: str = "") -> str:
+    """The talker's prompt. With `reply_words` it also writes the small-talk reply, and what Genie
+    can do is the list built from the tool registry (`capabilities`) instead of a fixed sentence."""
+    if reply_words <= 0:
+        return TALKER_SYSTEM_PROMPT
+    intro = (
+        "You are the voice front end of Genie, an assistant that can do these things for this user, "
+        f"and nothing else:\n{capabilities}\n"
+    )
+    when = f" It is {part_of_day} for the user." if part_of_day else ""
+    return TALKER_SYSTEM_PROMPT.replace(_TALKER_INTRO, intro) + f"""
+
+reply (only for "greeting", "thanks", "goodbye" and "capabilities"): what to say back, as one short, warm spoken line of at most {reply_words} words.
+- For "capabilities", say what Genie can do using only the list above, in your own words; group or leave out items to stay within the limit. For the others, you may mention one thing from that list.
+- Never state a fact, a status, a number or a name. Do not use the user's name; it is added separately. No digits (say codes as words, for example "priority one"), no markdown.
+- For a greeting or goodbye, fit the time of day.{when}
+- Vary the wording."""
+
+
+def talk_tool(replies: bool = False) -> dict:
+    if not replies:
+        return SUBMIT_TALK_TOOL
+    tool = copy.deepcopy(SUBMIT_TALK_TOOL)
+    tool["toolSpec"]["inputSchema"]["json"]["properties"]["reply"] = {
+        "type": "string",
+        "description": "For small talk only: the reply to say.",
+    }
+    return tool
+
+
 SUBMIT_TALK_TOOL = {
     "toolSpec": {
         "name": "talk",
@@ -339,11 +391,10 @@ CANNED_ACKS = (
 # Greetings and goodbyes depend on the time of day and the name; see HELLO_REPLY and GOODBYE_REPLY.
 CHAT_REPLIES = {
     "thanks": "You're welcome! Ask me anything else whenever you like.",
-    "capabilities": (
-        "I can answer questions about voice AI from my knowledge base, and give you live "
-        "updates on incidents, like which P1s are active or who is blocking one."
-    ),
 }
+# "What can you do?" when no model writes the reply. The abilities are the `capability` of each
+# tool available to the person (capabilities.py), so a new tool shows up here by itself.
+CAPABILITIES_REPLY = "I can {abilities}."
 
 # What the worker reports as it goes, in words that say nothing about the answer itself.
 NARRATION = {

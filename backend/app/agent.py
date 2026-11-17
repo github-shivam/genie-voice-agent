@@ -122,6 +122,10 @@ class Tool:
     # Runs before the other tools called in the same step (confirming or cancelling a change
     # must happen even if another call in that step finishes the turn).
     first: bool = False
+    # What this tool lets Genie do for the person, in their terms, for "what can you do?" and for
+    # suggesting what Genie can help with (`capability_summary`). Empty for tools that are only
+    # part of how Genie works (replying, confirming).
+    capability: str = ""
 
     def spec(self) -> dict:
         return {
@@ -406,6 +410,7 @@ TOOLS: dict[str, Tool] = {
                 "required": ["query"],
             },
             _search_knowledge_base,
+            capability="answer questions about voice AI from the knowledge base",
         ),
         Tool(
             "get_incident",
@@ -417,6 +422,7 @@ TOOLS: dict[str, Tool] = {
                 "required": ["number"],
             },
             _get_incident,
+            capability="give you the latest on an IT incident",
         ),
         Tool(
             "find_incidents",
@@ -436,6 +442,7 @@ TOOLS: dict[str, Tool] = {
                 "required": ["purpose"],
             },
             _find_incidents,
+            capability="find incidents by what they affect or by state, priority and team",
         ),
         Tool(
             "list_active_p1s",
@@ -443,6 +450,8 @@ TOOLS: dict[str, Tool] = {
             "with a question asking which one.",
             {"type": "object", "properties": {}},
             _list_active_p1s,
+            # Written as it is said: a model-written line with a digit is never spoken.
+            capability="tell you which priority one incidents are active",
         ),
         Tool(
             "continue_previous_answer",
@@ -452,6 +461,7 @@ TOOLS: dict[str, Tool] = {
             {"type": "object", "properties": {}},
             _continue_previous_answer,
             available=_can_continue,
+            capability="go into more detail on my last answer",
         ),
         Tool(
             "respond",
@@ -511,6 +521,7 @@ TOOLS: dict[str, Tool] = {
             },
             _propose_change,
             available=_can_act,
+            capability="change an incident or add a work note once you confirm",
         ),
         Tool(
             "confirm_pending_action",
@@ -547,6 +558,10 @@ def _user_text(t: AgentTurn, tools: list[Tool]) -> str:
             f"A change is waiting for the user's confirmation (expires in {left} seconds): "
             f"{actions.describe(waiting)}"
         )
+    if get_settings().respond_capabilities_enabled:
+        from . import capabilities  # built on this module's TOOLS
+
+        lines.append(f"What Genie can do for this user:\n{capabilities.for_model()}")
     text = "\n".join(lines) + "\n\n"
     if history := conversation.render():
         text += f"Conversation so far:\n{history}\n\n"
@@ -612,7 +627,9 @@ def _loop(t: AgentTurn) -> ChatResponse:
         try:
             resp = _client().converse(
                 modelId=s.agent_model_id,
-                system=[{"text": agent_system_prompt(s.spoken_target_words)}],
+                system=[
+                    {"text": agent_system_prompt(s.spoken_target_words, s.respond_capabilities_enabled)}
+                ],
                 messages=messages,
                 toolConfig={
                     "tools": config_tools,

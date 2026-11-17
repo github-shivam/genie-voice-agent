@@ -1,3 +1,4 @@
+from app import capabilities
 import json
 import time
 
@@ -105,7 +106,7 @@ def test_small_talk_is_canned_never_model_text():
         assert res.answer == res.spoken and res.answer
         assert (res.kind, res.grounded, res.repeat) == ("chat", False, False)
     assert talker.chat_response("thanks", guest).spoken == CHAT_REPLIES["thanks"]
-    assert talker.chat_response("capabilities", guest).spoken == CHAT_REPLIES["capabilities"]
+    assert talker.chat_response("capabilities", guest).spoken == capabilities.reply()
     repeat = talker.chat_response("repeat")
     assert repeat.repeat is True and repeat.kind == "chat" and repeat.spoken == ""
 

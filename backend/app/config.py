@@ -68,6 +68,18 @@ class Settings(BaseSettings):
     # these characters (markdown), and no digits.
     spoken_line_max_words: int = 14
     spoken_line_forbidden_chars: str = "*#`_[]<>|"
+    # The talker's model writes the small-talk reply (hello, thanks, goodbye, "what can you do?")
+    # in the same call that classifies the message, within these limits and the checks above; the
+    # fixed lines remain for when it is off, slow or writes something unusable. The name is still
+    # added by personalize.py, never by the model.
+    talker_replies_enabled: bool = False
+    talker_reply_max_words: int = 40
+    # The talker model's output limit: 120 was enough for a category and an acknowledgement; a
+    # written reply needs more.
+    talker_max_tokens: int = 200
+    # Give the agent the list of what Genie can do for this person (from the tool registry), so
+    # its replies to out-of-scope questions and things not found can suggest what it can help with.
+    respond_capabilities_enabled: bool = False
     # Start the knowledge-base search while the agent is still deciding.
     speculative_retrieval: bool = True
 

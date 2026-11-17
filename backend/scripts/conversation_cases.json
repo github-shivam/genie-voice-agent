@@ -21,6 +21,16 @@
     {"partial": "and also", "complete": false, "history": "kb_stt"},
     {"partial": "Tell me about barge-in and", "complete": false}
   ],
+  "talker_reply": [
+    {"q": "hello", "category": "greeting"},
+    {"q": "hey genie, how are you?", "category": "greeting"},
+    {"q": "thanks, that's all I needed", "category": ["thanks", "goodbye"]},
+    {"q": "bye for now", "category": "goodbye"},
+    {"q": "what can you do?", "category": "capabilities"},
+    {"q": "what sort of things can I ask you", "category": "capabilities"},
+    {"q": "What's the latest on the payments outage?", "category": "question"},
+    {"q": "tell me more", "category": "question"}
+  ],
   "summary": [
     {
       "name": "incidents then kb",
