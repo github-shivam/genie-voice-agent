@@ -1,18 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1130" viewBox="0 0 1400 1130" font-family="Segoe UI, Arial, sans-serif" role="img" aria-label="Voice AI Genie architecture: browser, FastAPI backend and the services behind it">
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1460" viewBox="0 0 1400 1460" font-family="Segoe UI, Arial, sans-serif" role="img" aria-label="Voice AI Genie architecture: browser, FastAPI backend and the services behind it">
 <rect width="100%" height="100%" fill="#ffffff"/>
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#B9B9AF"/></marker><marker id="w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#EE6A33"/></marker><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2F6FDB"/></marker></defs>
 <text x="24" y="36" font-size="20" font-weight="600" fill="#1F1F1D" text-anchor="start">Voice AI Genie: how a question travels</text>
 <text x="24" y="58" font-size="13" font-weight="400" fill="#5E5E58" text-anchor="start">Browser, FastAPI backend, and the services behind it. Only live speech skips the backend.</text>
-<rect x="24" y="84" width="250" height="960" rx="10" fill="none" stroke="#E2E2DA" stroke-width="1.5"/>
+<rect x="24" y="84" width="250" height="1286" rx="10" fill="none" stroke="#E2E2DA" stroke-width="1.5"/>
 <text x="38" y="106" font-size="12" font-weight="600" fill="#5E5E58" text-anchor="start">Browser (React + Vite, port 5173)</text>
-<rect x="314" y="84" width="700" height="960" rx="10" fill="none" stroke="#E2E2DA" stroke-width="1.5"/>
+<rect x="314" y="84" width="700" height="1286" rx="10" fill="none" stroke="#E2E2DA" stroke-width="1.5"/>
 <text x="328" y="106" font-size="12" font-weight="600" fill="#5E5E58" text-anchor="start">FastAPI backend (backend/app, port 8000)</text>
-<rect x="1054" y="84" width="322" height="320" rx="10" fill="none" stroke="#E2E2DA" stroke-width="1.5"/>
+<rect x="1054" y="84" width="322" height="314" rx="10" fill="none" stroke="#E2E2DA" stroke-width="1.5"/>
 <text x="1068" y="106" font-size="12" font-weight="600" fill="#5E5E58" text-anchor="start">ElevenLabs</text>
-<rect x="1054" y="412" width="322" height="434" rx="10" fill="none" stroke="#E2E2DA" stroke-width="1.5"/>
-<text x="1068" y="434" font-size="12" font-weight="600" fill="#5E5E58" text-anchor="start">AWS Bedrock and incident data</text>
-<rect x="1054" y="942" width="322" height="102" rx="10" fill="none" stroke="#E2E2DA" stroke-width="1.5"/>
-<text x="1068" y="964" font-size="12" font-weight="600" fill="#5E5E58" text-anchor="start">Local files</text>
+<rect x="1054" y="412" width="322" height="662" rx="10" fill="none" stroke="#E2E2DA" stroke-width="1.5"/>
+<text x="1068" y="434" font-size="12" font-weight="600" fill="#5E5E58" text-anchor="start">AWS Bedrock and DynamoDB</text>
+<rect x="1054" y="1252" width="322" height="118" rx="10" fill="none" stroke="#E2E2DA" stroke-width="1.5"/>
+<text x="1068" y="1274" font-size="12" font-weight="600" fill="#5E5E58" text-anchor="start">Local files</text>
 <rect x="40" y="140" width="218" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
 <text x="149.0" y="165.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Voice loop</text>
 <text x="149.0" y="183.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">useRealtimeScribe, VoiceOverlay</text>
@@ -25,48 +25,68 @@
 <text x="149.0" y="341.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Speech queue</text>
 <text x="149.0" y="359.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">useSpeechQueue</text>
 <text x="149.0" y="375.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">talker + answer clips, ducking</text>
-<rect x="40" y="593" width="218" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
-<text x="149.0" y="618.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Chat UI</text>
-<text x="149.0" y="636.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">App.jsx, Composer, MessageBubble</text>
-<text x="149.0" y="652.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">history, incident, name counter</text>
-<rect x="40" y="862" width="218" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
-<text x="149.0" y="887.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Incident editor</text>
-<text x="149.0" y="905.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">IncidentAdmin, UserMenu item</text>
-<text x="149.0" y="921.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">local only, off by default</text>
-<rect x="40" y="950" width="218" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
-<text x="149.0" y="975.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Account</text>
-<text x="149.0" y="993.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">AuthScreen, UserMenu, usage</text>
-<text x="149.0" y="1009.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">sign in, sign out, questions left</text>
+<rect x="40" y="452" width="218" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
+<text x="149.0" y="477.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Turn taking</text>
+<text x="149.0" y="495.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">turnTaking.js</text>
+<text x="149.0" y="511.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">merge, keep for later, end of turn</text>
+<rect x="40" y="690" width="218" height="258" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
+<text x="149.0" y="784.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Chat UI</text>
+<text x="149.0" y="802.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">App.jsx, Composer, MessageBubble</text>
+<text x="149.0" y="818.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">history, incident, name counter</text>
+<text x="149.0" y="834.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle"></text>
+<text x="149.0" y="850.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">ActionCard: confirm or cancel</text>
+<text x="149.0" y="866.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">SuggestionChips: verified topics</text>
+<rect x="40" y="1198" width="218" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
+<text x="149.0" y="1223.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Incident editor</text>
+<text x="149.0" y="1241.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">IncidentAdmin, UserMenu item</text>
+<text x="149.0" y="1257.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">local only, off by default</text>
+<rect x="40" y="1286" width="218" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
+<text x="149.0" y="1311.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Account</text>
+<text x="149.0" y="1329.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">AuthScreen, UserMenu, usage</text>
+<text x="149.0" y="1345.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">sign in, sign out, questions left</text>
 <rect x="330" y="140" width="200" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
-<text x="430.0" y="173.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">/api/stt/token</text>
-<text x="430.0" y="191.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">single-use token</text>
+<text x="430.0" y="165.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">/api/stt/token</text>
+<text x="430.0" y="183.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">single-use token</text>
+<text x="430.0" y="199.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">+ end-of-turn settings</text>
 <rect x="330" y="228" width="200" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
 <text x="430.0" y="261.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">/api/stt</text>
 <text x="430.0" y="279.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">batch transcription</text>
 <rect x="330" y="316" width="200" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
 <text x="430.0" y="349.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">/api/tts</text>
 <text x="430.0" y="367.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">MP3 stream, X-Spoken-Text</text>
-<rect x="330" y="593" width="200" height="72" rx="8" fill="#E8EEFB" stroke="#2F6FDB" stroke-width="2.5"/>
-<text x="430.0" y="626.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">/api/chat/stream</text>
-<text x="430.0" y="644.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">also /api/chat, /api/greeting</text>
-<rect x="330" y="862" width="200" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
-<text x="430.0" y="895.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">/api/admin/*</text>
-<text x="430.0" y="913.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">this machine only</text>
-<rect x="330" y="950" width="200" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
-<text x="430.0" y="983.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">/api/auth/*</text>
-<text x="430.0" y="1001.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">login, logout, me, usage</text>
+<rect x="330" y="452" width="200" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
+<text x="430.0" y="477.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">/api/voice/*</text>
+<text x="430.0" y="495.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">end-of-turn, relation</text>
+<text x="430.0" y="511.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">not counted as questions</text>
+<rect x="330" y="690" width="200" height="72" rx="8" fill="#E8EEFB" stroke="#2F6FDB" stroke-width="2.5"/>
+<text x="430.0" y="723.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">/api/chat/stream</text>
+<text x="430.0" y="741.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">also /api/chat, /api/greeting</text>
+<rect x="330" y="876" width="200" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
+<text x="430.0" y="901.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">/api/actions/*</text>
+<text x="430.0" y="919.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">confirm, cancel a change</text>
+<text x="430.0" y="935.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">owner only</text>
+<rect x="330" y="1198" width="200" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
+<text x="430.0" y="1231.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">/api/admin/*</text>
+<text x="430.0" y="1249.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">this machine and owner only</text>
+<rect x="330" y="1286" width="200" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
+<text x="430.0" y="1319.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">/api/auth/*</text>
+<text x="430.0" y="1337.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">login, logout, me, usage</text>
 <path d="M260 176.0H328" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
 <text x="294.0" y="169.0" font-size="10.5" font-weight="400" fill="#5E5E58" text-anchor="middle">token</text>
 <path d="M260 264.0H328" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
 <text x="294.0" y="257.0" font-size="10.5" font-weight="400" fill="#5E5E58" text-anchor="middle">audio</text>
 <path d="M260 352.0H328" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
 <text x="294.0" y="345.0" font-size="10.5" font-weight="400" fill="#5E5E58" text-anchor="middle">MP3</text>
-<path d="M260 898.0H328" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
-<text x="294.0" y="891.0" font-size="10.5" font-weight="400" fill="#5E5E58" text-anchor="middle">edit</text>
-<path d="M260 986.0H328" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
-<text x="294.0" y="979.0" font-size="10.5" font-weight="400" fill="#5E5E58" text-anchor="middle">cookie</text>
-<path d="M260 629.0H328" fill="none" stroke="#2F6FDB" stroke-width="1.5" marker-start="url(#b)" marker-end="url(#b)"/>
-<text x="294.0" y="622.0" font-size="10.5" font-weight="400" fill="#5E5E58" text-anchor="middle">events</text>
+<path d="M260 488.0H328" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+<text x="294.0" y="481.0" font-size="10.5" font-weight="400" fill="#5E5E58" text-anchor="middle">words so far</text>
+<path d="M260 912.0H328" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+<text x="294.0" y="905.0" font-size="10.5" font-weight="400" fill="#5E5E58" text-anchor="middle">button</text>
+<path d="M260 1234.0H328" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+<text x="294.0" y="1227.0" font-size="10.5" font-weight="400" fill="#5E5E58" text-anchor="middle">edit</text>
+<path d="M260 1322.0H328" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+<text x="294.0" y="1315.0" font-size="10.5" font-weight="400" fill="#5E5E58" text-anchor="middle">cookie</text>
+<path d="M260 726.0H328" fill="none" stroke="#2F6FDB" stroke-width="1.5" marker-start="url(#b)" marker-end="url(#b)"/>
+<text x="294.0" y="719.0" font-size="10.5" font-weight="400" fill="#5E5E58" text-anchor="middle">events</text>
 <rect x="730" y="140" width="170" height="248" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
 <text x="815.0" y="245.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">elevenlabs_client.py</text>
 <text x="815.0" y="263.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">realtime token,</text>
@@ -94,81 +114,111 @@
 <path d="M902 352.0H1068" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
 <path d="M149.0 138V124H1215.0V138" fill="none" stroke="#EE6A33" stroke-width="1.8" stroke-dasharray="5 4" marker-start="url(#w)" marker-end="url(#w)"/>
 <text x="660" y="119" font-size="11" font-weight="600" fill="#EE6A33" text-anchor="start">live speech over WebSocket, straight to ElevenLabs</text>
-<rect x="566" y="412" width="432" height="434" rx="10" fill="#FBFBF9" stroke="#E2E2DA" stroke-width="1.5"/>
-<text x="580" y="434" font-size="12" font-weight="600" fill="#5E5E58" text-anchor="start">One chat turn: the worker always runs; the talker joins for voice</text>
-<rect x="582" y="444" width="400" height="30" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.25" stroke-dasharray="4 3"/>
-<text x="782.0" y="464" font-size="11.5" font-weight="600" fill="#1F1F1D" text-anchor="middle">turn.py: only one of them answers; cancelled if the browser disconnects</text>
-<rect x="582" y="486" width="400" height="52" rx="8" fill="#F5F0FC" stroke="#BFA9E6" stroke-width="1.5"/>
-<text x="596" y="507" font-size="13.5" font-weight="600" fill="#1F1F1D" text-anchor="start">talker.py</text>
-<text x="970" y="507" font-size="10" font-weight="600" fill="#5E5E58" text-anchor="end">TALKER, voice only (never states a fact)</text>
-<text x="596" y="526" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">acknowledges at once, small talk, &quot;still working&quot; lines</text>
-<rect x="582" y="548" width="400" height="52" rx="8" fill="#F1F5FD" stroke="#9DB6E8" stroke-width="1.5"/>
-<text x="596" y="569" font-size="13.5" font-weight="600" fill="#1F1F1D" text-anchor="start">agent.py</text>
-<text x="970" y="569" font-size="10" font-weight="600" fill="#5E5E58" text-anchor="end">WORKER  1 agent</text>
-<text x="596" y="588" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">picks tools, reads results, decides the next step</text>
-<rect x="582" y="610" width="400" height="52" rx="8" fill="#F1F5FD" stroke="#9DB6E8" stroke-width="1.5"/>
-<text x="596" y="631" font-size="13.5" font-weight="600" fill="#1F1F1D" text-anchor="start">kb.py</text>
-<text x="970" y="631" font-size="10" font-weight="600" fill="#5E5E58" text-anchor="end">WORKER  2a knowledge base</text>
-<text x="596" y="650" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">retrieve passages (speculative, while it decides)</text>
-<rect x="582" y="672" width="400" height="52" rx="8" fill="#F1F5FD" stroke="#9DB6E8" stroke-width="1.5"/>
-<text x="596" y="693" font-size="13.5" font-weight="600" fill="#1F1F1D" text-anchor="start">incident_sources.py, actions.py</text>
-<text x="970" y="693" font-size="10" font-weight="600" fill="#5E5E58" text-anchor="end">WORKER  2b incident</text>
-<text x="596" y="712" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">incident records; changes after you confirm</text>
-<rect x="582" y="734" width="400" height="52" rx="8" fill="#F1F5FD" stroke="#9DB6E8" stroke-width="1.5"/>
-<text x="596" y="755" font-size="13.5" font-weight="600" fill="#1F1F1D" text-anchor="start">llm.py, voice_limit.py</text>
-<text x="970" y="755" font-size="10" font-weight="600" fill="#5E5E58" text-anchor="end">WORKER  3 answer</text>
-<text x="596" y="774" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">answer streamed: found, spoken, then the full text</text>
-<path d="M574 556V778" fill="none" stroke="#B9B9AF" stroke-width="1.2" marker-end="url(#a)"/>
-<rect x="582.0" y="798" width="124.0" height="38" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.25"/>
-<text x="644.0" y="814" font-size="11.5" font-weight="600" fill="#1F1F1D" text-anchor="middle">conversation.py</text>
-<text x="644.0" y="829" font-size="10.5" font-weight="400" fill="#5E5E58" text-anchor="middle">history for follow-ups</text>
-<rect x="720.0" y="798" width="124.0" height="38" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.25"/>
-<text x="782.0" y="814" font-size="11.5" font-weight="600" fill="#1F1F1D" text-anchor="middle">personalize.py</text>
-<text x="782.0" y="829" font-size="10.5" font-weight="400" fill="#5E5E58" text-anchor="middle">when to say the name</text>
-<rect x="858.0" y="798" width="124.0" height="38" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.25"/>
-<text x="920.0" y="814" font-size="11.5" font-weight="600" fill="#1F1F1D" text-anchor="middle">json_stream.py</text>
-<text x="920.0" y="829" font-size="10.5" font-weight="400" fill="#5E5E58" text-anchor="middle">reads the answer live</text>
-<path d="M532 629.0H564" fill="none" stroke="#2F6FDB" stroke-width="1.5" marker-start="url(#b)" marker-end="url(#b)"/>
-<rect x="1070" y="486" width="290" height="114" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
-<text x="1215.0" y="540.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Bedrock Haiku</text>
-<text x="1215.0" y="558.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">the agent and the talker&#x27;s acknowledgements</text>
-<rect x="1070" y="610" width="290" height="52" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
-<text x="1215.0" y="633.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Bedrock Knowledge Base</text>
-<text x="1215.0" y="651.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">retrieve passages</text>
-<rect x="1070" y="672" width="290" height="52" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
-<text x="1215.0" y="695.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Incident data</text>
-<text x="1215.0" y="713.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">DynamoDB tables, or ServiceNow</text>
-<rect x="1070" y="734" width="290" height="52" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
-<text x="1215.0" y="757.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Bedrock answer model</text>
-<text x="1215.0" y="775.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">converse_stream, forced tool call</text>
-<path d="M984 512.0H1068" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
-<path d="M984 574.0H1068" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
-<path d="M984 636.0H1068" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
-<path d="M984 698.0H1068" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
-<path d="M984 760.0H1068" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
-<rect x="566" y="862" width="210" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
-<text x="671.0" y="887.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">incident_admin.py</text>
-<text x="671.0" y="905.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">edit incidents, add work notes</text>
-<text x="671.0" y="921.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">keeps ServiceNow-shaped records</text>
-<path d="M532 898.0H564" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-end="url(#a)"/>
-<path d="M778 898.0H1034V698.0H1068" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
-<rect x="566" y="950" width="210" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
-<text x="671.0" y="975.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">users.py, sessions.py</text>
-<text x="671.0" y="993.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">owner + tester from config, cookie</text>
-<text x="671.0" y="1009.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">quota.py, rate_limit.py</text>
-<path d="M532 986.0H564" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-end="url(#a)"/>
-<rect x="1070" y="950" width="290" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
-<text x="1215.0" y="983.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">backend/data</text>
-<text x="1215.0" y="1001.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">genie.db (accounts), session_secret</text>
-<path d="M778 986.0H1068" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
-<path d="M24 1066H60" stroke="#B9B9AF" stroke-width="1.5" marker-end="url(#a)" fill="none"/>
-<text x="68" y="1070" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">HTTP: JSON, newline-delimited events, MP3</text>
-<path d="M330 1066H366" stroke="#EE6A33" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#w)" fill="none"/>
-<text x="374" y="1070" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">live speech WebSocket</text>
-<rect x="530" y="1058" width="20" height="14" rx="4" fill="#F1F5FD" stroke="#9DB6E8"/>
-<text x="558" y="1070" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">worker: the only source of facts</text>
-<rect x="780" y="1058" width="20" height="14" rx="4" fill="#F5F0FC" stroke="#BFA9E6"/>
-<text x="808" y="1070" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">talker: keeps the conversation alive</text>
-<text x="24" y="1094" font-size="11" font-weight="400" fill="#5E5E58" text-anchor="start">Only the owner and tester accounts (from config) can sign in; the login cookie guards /api/chat*, /api/stt*, /api/tts and /api/greeting, and anyone else gets a 401.</text>
-<text x="24" y="1112" font-size="11" font-weight="400" fill="#5E5E58" text-anchor="start">The tester gets 30 questions an hour plus per-IP caps; the owner has no limits. Log-in is capped per IP. The incident editor is owner-only, from this machine only.</text>
+<rect x="566" y="452" width="260" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
+<text x="696.0" y="477.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">eot.py</text>
+<text x="696.0" y="495.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">has the person finished speaking?</text>
+<text x="696.0" y="511.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">remark: continue, new or cancel</text>
+<path d="M532 488.0H564" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="566" y="564" width="432" height="610" rx="10" fill="#FBFBF9" stroke="#E2E2DA" stroke-width="1.5"/>
+<text x="580" y="586" font-size="12" font-weight="600" fill="#5E5E58" text-anchor="start">One chat turn: the worker always runs; the talker joins for voice</text>
+<rect x="582" y="596" width="400" height="30" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.25" stroke-dasharray="4 3"/>
+<text x="782.0" y="616" font-size="11.5" font-weight="600" fill="#1F1F1D" text-anchor="middle">turn.py: only one of them answers; cancelled if the browser disconnects</text>
+<rect x="582" y="638" width="400" height="52" rx="8" fill="#F5F0FC" stroke="#BFA9E6" stroke-width="1.5"/>
+<text x="596" y="659" font-size="13.5" font-weight="600" fill="#1F1F1D" text-anchor="start">talker.py</text>
+<text x="970" y="659" font-size="10" font-weight="600" fill="#5E5E58" text-anchor="end">TALKER, voice only (never states a fact)</text>
+<text x="596" y="678" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">acknowledges, small talk replies, &quot;still working&quot; lines</text>
+<rect x="582" y="700" width="400" height="52" rx="8" fill="#F1F5FD" stroke="#9DB6E8" stroke-width="1.5"/>
+<text x="596" y="721" font-size="13.5" font-weight="600" fill="#1F1F1D" text-anchor="start">agent.py</text>
+<text x="970" y="721" font-size="10" font-weight="600" fill="#5E5E58" text-anchor="end">WORKER  1 agent</text>
+<text x="596" y="740" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">picks tools, reads results, decides the next step</text>
+<rect x="582" y="762" width="400" height="52" rx="8" fill="#F1F5FD" stroke="#9DB6E8" stroke-width="1.5"/>
+<text x="596" y="783" font-size="13.5" font-weight="600" fill="#1F1F1D" text-anchor="start">kb.py, pipeline.py</text>
+<text x="970" y="783" font-size="10" font-weight="600" fill="#5E5E58" text-anchor="end">WORKER  2a knowledge base</text>
+<text x="596" y="802" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">retrieve passages (speculative, while it decides)</text>
+<rect x="582" y="824" width="400" height="52" rx="8" fill="#F1F5FD" stroke="#9DB6E8" stroke-width="1.5"/>
+<text x="596" y="845" font-size="13.5" font-weight="600" fill="#1F1F1D" text-anchor="start">incident_sources.py, actions.py</text>
+<text x="970" y="845" font-size="10" font-weight="600" fill="#5E5E58" text-anchor="end">WORKER  2b incident</text>
+<text x="596" y="864" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">incident records; changes after you confirm</text>
+<rect x="582" y="886" width="400" height="52" rx="8" fill="#F1F5FD" stroke="#9DB6E8" stroke-width="1.5"/>
+<text x="596" y="907" font-size="13.5" font-weight="600" fill="#1F1F1D" text-anchor="start">llm.py, voice_limit.py</text>
+<text x="970" y="907" font-size="10" font-weight="600" fill="#5E5E58" text-anchor="end">WORKER  3 answer</text>
+<text x="596" y="926" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">streamed: found, spoken, follow-up, full text</text>
+<rect x="582" y="948" width="400" height="52" rx="8" fill="#EFF7F1" stroke="#9FCDAE" stroke-width="1.5"/>
+<text x="596" y="969" font-size="13.5" font-weight="600" fill="#1F1F1D" text-anchor="start">answers.py</text>
+<text x="970" y="969" font-size="10" font-weight="600" fill="#5E5E58" text-anchor="end">AFTER THE ANSWER</text>
+<text x="596" y="988" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">remembers each grounded answer for &quot;tell me more&quot;</text>
+<rect x="582" y="1010" width="400" height="52" rx="8" fill="#EFF7F1" stroke="#9FCDAE" stroke-width="1.5"/>
+<text x="596" y="1031" font-size="13.5" font-weight="600" fill="#1F1F1D" text-anchor="start">topic_catalog.py</text>
+<text x="970" y="1031" font-size="10" font-weight="600" fill="#5E5E58" text-anchor="end">NOT FOUND</text>
+<text x="596" y="1050" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">verified topics to suggest when nothing is found</text>
+<path d="M574 708V930" fill="none" stroke="#B9B9AF" stroke-width="1.2" marker-end="url(#a)"/>
+<rect x="582.0" y="1076" width="193.0" height="38" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.25"/>
+<text x="678.5" y="1092" font-size="11.5" font-weight="600" fill="#1F1F1D" text-anchor="middle">conversation.py, summary.py</text>
+<text x="678.5" y="1107" font-size="10.5" font-weight="400" fill="#5E5E58" text-anchor="middle">history, summary of older turns</text>
+<rect x="789.0" y="1076" width="193.0" height="38" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.25"/>
+<text x="885.5" y="1092" font-size="11.5" font-weight="600" fill="#1F1F1D" text-anchor="middle">capabilities.py</text>
+<text x="885.5" y="1107" font-size="10.5" font-weight="400" fill="#5E5E58" text-anchor="middle">what Genie can do, from the tools</text>
+<rect x="582.0" y="1122" width="193.0" height="38" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.25"/>
+<text x="678.5" y="1138" font-size="11.5" font-weight="600" fill="#1F1F1D" text-anchor="middle">personalize.py</text>
+<text x="678.5" y="1153" font-size="10.5" font-weight="400" fill="#5E5E58" text-anchor="middle">when to say the name</text>
+<rect x="789.0" y="1122" width="193.0" height="38" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.25"/>
+<text x="885.5" y="1138" font-size="11.5" font-weight="600" fill="#1F1F1D" text-anchor="middle">json_stream.py</text>
+<text x="885.5" y="1153" font-size="10.5" font-weight="400" fill="#5E5E58" text-anchor="middle">reads the answer as it streams</text>
+<path d="M532 726.0H564" fill="none" stroke="#2F6FDB" stroke-width="1.5" marker-start="url(#b)" marker-end="url(#b)"/>
+<path d="M532 912.0H564" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="1070" y="452" width="290" height="300" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
+<text x="1215.0" y="583.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Bedrock Haiku (small model)</text>
+<text x="1215.0" y="601.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">the agent, the talker,</text>
+<text x="1215.0" y="617.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">end of turn, remark relation,</text>
+<text x="1215.0" y="633.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">history summary</text>
+<rect x="1070" y="762" width="290" height="52" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
+<text x="1215.0" y="785.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Bedrock Knowledge Base</text>
+<text x="1215.0" y="803.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">retrieve passages</text>
+<rect x="1070" y="824" width="290" height="52" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
+<text x="1215.0" y="847.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Incident data</text>
+<text x="1215.0" y="865.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">DynamoDB tables (or ServiceNow), pending changes</text>
+<rect x="1070" y="886" width="290" height="52" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
+<text x="1215.0" y="909.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Bedrock answer model</text>
+<text x="1215.0" y="927.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">converse_stream, forced tool call</text>
+<rect x="1070" y="948" width="290" height="52" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
+<text x="1215.0" y="971.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Answer memory</text>
+<text x="1215.0" y="989.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">DynamoDB genie_answer_memory</text>
+<rect x="1070" y="1010" width="290" height="52" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
+<text x="1215.0" y="1033.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">Topic catalog</text>
+<text x="1215.0" y="1051.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">DynamoDB table + Titan embeddings</text>
+<path d="M828 488.0H1068" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M984 664.0H1068" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M984 726.0H1068" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M984 788.0H1068" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M984 850.0H1068" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M984 912.0H1068" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M984 974.0H1068" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M984 1036.0H1068" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+<rect x="566" y="1198" width="210" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
+<text x="671.0" y="1223.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">incident_admin.py</text>
+<text x="671.0" y="1241.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">edit incidents, add work notes</text>
+<text x="671.0" y="1257.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">keeps ServiceNow-shaped records</text>
+<path d="M532 1234.0H564" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-end="url(#a)"/>
+<path d="M778 1234.0H1034V858.0H1068" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+<rect x="566" y="1286" width="210" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
+<text x="671.0" y="1311.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">users.py, sessions.py</text>
+<text x="671.0" y="1329.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">owner + tester from config, cookie</text>
+<text x="671.0" y="1345.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">quota.py, rate_limit.py</text>
+<path d="M532 1322.0H564" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="1070" y="1286" width="290" height="72" rx="8" fill="#fff" stroke="#B9B9AF" stroke-width="1.5"/>
+<text x="1215.0" y="1319.5" font-size="14" font-weight="600" fill="#1F1F1D" text-anchor="middle">backend/data</text>
+<text x="1215.0" y="1337.5" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="middle">genie.db (accounts), session_secret</text>
+<path d="M778 1322.0H1068" fill="none" stroke="#B9B9AF" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M24 1394H60" stroke="#B9B9AF" stroke-width="1.5" marker-end="url(#a)" fill="none"/>
+<text x="68" y="1398" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">HTTP: JSON, newline-delimited events, MP3</text>
+<path d="M330 1394H366" stroke="#EE6A33" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#w)" fill="none"/>
+<text x="374" y="1398" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">live speech WebSocket</text>
+<rect x="530" y="1386" width="20" height="14" rx="4" fill="#F1F5FD" stroke="#9DB6E8"/>
+<text x="558" y="1398" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">worker: the only source of facts</text>
+<rect x="780" y="1386" width="20" height="14" rx="4" fill="#F5F0FC" stroke="#BFA9E6"/>
+<text x="808" y="1398" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">talker: keeps the conversation alive</text>
+<rect x="1040" y="1386" width="20" height="14" rx="4" fill="#EFF7F1" stroke="#9FCDAE"/>
+<text x="1068" y="1398" font-size="11.5" font-weight="400" fill="#5E5E58" text-anchor="start">worker tools around the answer</text>
+<text x="24" y="1422" font-size="11" font-weight="400" fill="#5E5E58" text-anchor="start">Only the owner and tester accounts (from config) can sign in; every route except /health and login, logout and me needs the login cookie, and anyone else gets a 401.</text>
+<text x="24" y="1440" font-size="11" font-weight="400" fill="#5E5E58" text-anchor="start">The tester gets 30 questions an hour plus per-IP caps; the owner has no limits. Log-in is capped per IP. The incident editor is owner-only, from this machine only.</text>
 </svg>
