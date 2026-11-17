@@ -53,7 +53,7 @@ class Settings(BaseSettings):
     talker_model_id: str = "us.anthropic.claude-haiku-5-5"
     # The acknowledgement is only said if no part of the answer has arrived this long into the
     # turn, so a fast answer never waits behind "let me look that up". 0 = as soon as it is ready.
-    talker_ack_after_ms: int = 0
+    talker_ack_after_ms: int = 1000
     # An acknowledgement ready later than this no longer sounds like a reaction and is not said.
     talker_ack_max_delay_ms: int = 2000
     # Skip the acknowledgement when recent answers have been arriving faster than the gate above:
@@ -72,16 +72,44 @@ class Settings(BaseSettings):
     # in the same call that classifies the message, within these limits and the checks above; the
     # fixed lines remain for when it is off, slow or writes something unusable. The name is still
     # added by personalize.py, never by the model.
-    talker_replies_enabled: bool = False
+    talker_replies_enabled: bool = True
     talker_reply_max_words: int = 40
     # The talker model's output limit: 120 was enough for a category and an acknowledgement; a
     # written reply needs more.
     talker_max_tokens: int = 200
     # Give the agent the list of what Genie can do for this person (from the tool registry), so
     # its replies to out-of-scope questions and things not found can suggest what it can help with.
-    respond_capabilities_enabled: bool = False
+    respond_capabilities_enabled: bool = True
     # Start the knowledge-base search while the agent is still deciding.
     speculative_retrieval: bool = True
+
+    # Verified topic suggestions (topic_catalog.py). When a knowledge-base search does not answer,
+    # the agent is shown the nearest topics from a catalog built offline from the knowledge base
+    # (scripts/build_topic_catalog.py), each one checked to be answered by the real pipeline, and may
+    # offer them by id. Off = no suggestions; a not-found reply is the plain line. Turn it on only
+    # once the table exists and the backend may read it and call the embedding model.
+    topic_catalog_enabled: bool = False
+    # DynamoDB table: partition key 'version' (String), sort key 'topic_id' (String). The build
+    # script creates it.
+    topic_catalog_table: str = "genie_topic_catalog"
+    # At most this many topics are offered with a not-found reply, and only those at least this
+    # similar to the search (cosine similarity of Titan embeddings, from -1 to 1).
+    topic_suggestions_k: int = 2
+    topic_suggestion_min_score: float = 0.3
+    # Embeds catalog questions (when building) and failed searches (when suggesting).
+    topic_embedding_model_id: str = "amazon.titan-embed-text-v2:0"
+    # Each backend instance keeps the catalog in memory and reads it again after this long.
+    topic_catalog_refresh_secs: int = 300
+    # Building the catalog: the model that proposes topics from each document (empty =
+    # BEDROCK_MODEL_ID), how many per document, the similarity above which two candidates count as
+    # the same topic, and the most words a topic's label may have.
+    topic_catalog_model_id: str = ""
+    topic_catalog_topics_per_doc: int = 4
+    topic_catalog_dedup_similarity: float = 0.9
+    topic_label_max_words: int = 6
+    # The knowledge base's data source, for listing its documents and reading its last sync. Empty =
+    # the knowledge base's only data source.
+    kb_data_source_id: str = ""
 
     # Semantic end of turn (eot.py): in voice mode a small model judges, from the words heard so
     # far and the conversation, whether the person has finished speaking, and the browser commits
@@ -131,14 +159,14 @@ class Settings(BaseSettings):
     # passages or the record hold but the spoken answer did not say ("Want the troubleshooting
     # steps?"). It is added in code, only if it passes the line checks and the whole stays within
     # VOICE_MAX_WORDS.
-    spoken_follow_up_enabled: bool = False
+    spoken_follow_up_enabled: bool = True
     spoken_follow_up_max_words: int = 10
     # The agent may go on with the last grounded answer ("tell me more", "go on"): the answer
     # model is given the same passages (or the incident, read again) and what was already said,
     # and says what comes next. The last grounded answer is kept per account in this DynamoDB
     # table (partition key 'user_id' String, TTL on 'expires_at'; scripts/seed_incidents.py
     # creates it) for this long.
-    continue_answer_enabled: bool = False
+    continue_answer_enabled: bool = True
     continue_answer_ttl_secs: int = 600
     answer_memory_table: str = "genie_answer_memory"
 
@@ -151,12 +179,12 @@ class Settings(BaseSettings):
     history_chars_per_token: float = Field(default=4.0, gt=0)
     # For an answer that was spoken in voice mode, show the models what was said aloud (and that a
     # longer written answer was on screen) instead of the written answer.
-    history_spoken_for_voice: bool = False
+    history_spoken_for_voice: bool = True
     # Turns that no longer fit are folded into a short summary written by a small model (empty =
     # TALKER_MODEL_ID), for reference only, like the rest of the conversation. It is made in the
     # background and kept in memory (HISTORY_SUMMARY_CACHE_SIZE summaries per backend instance), so
     # it is never waited for and not rewritten every turn.
-    history_summary_enabled: bool = False
+    history_summary_enabled: bool = True
     history_summary_model_id: str = ""
     history_summary_max_words: int = 80
     history_summary_max_tokens: int = 300
@@ -167,7 +195,7 @@ class Settings(BaseSettings):
     # Voice turns only: speak the answer a sentence at a time, as the model writes it, instead of
     # after the whole spoken field. Faster to start, but a sentence already spoken can no longer be
     # rewritten, so the spoken answer is then whole sentences cut at VOICE_MAX_WORDS.
-    spoken_sentence_streaming: bool = False
+    spoken_sentence_streaming: bool = True
 
     # Where live incident data comes from: "dynamodb" (tables mirroring ServiceNow's
     # incident and sys_journal_field tables) or "servicenow" (the real Table API).

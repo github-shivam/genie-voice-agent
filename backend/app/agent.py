@@ -31,7 +31,7 @@ from typing import Callable
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from . import actions, answers, conversation, llm, personalize, pipeline, turn
+from . import actions, answers, conversation, llm, personalize, pipeline, topic_catalog, turn
 from .config import get_settings
 from .incident_admin import IncidentNotFound
 from .incident_sources import IncidentSourceError
@@ -46,10 +46,12 @@ from .incidents import (
     raw_value,
 )
 from .kb import Chunk
-from .prompts import agent_system_prompt
-from .schemas import ChatResponse, IncidentChoice
+from .prompts import APOLOGY_PREFIX, NOT_COVERED_SPOKEN, SUGGESTION_LEAD_INS, agent_system_prompt
+from .schemas import ChatResponse, IncidentChoice, TopicSuggestion
+from .spoken_line import check_spoken_line
+from .topic_catalog import Topic
 from .tts_text import strip_markdown
-from .voice_limit import enforce_word_cap
+from .voice_limit import enforce_word_cap, word_count
 
 log = logging.getLogger("voice_ai_genie")
 
@@ -93,6 +95,8 @@ class AgentTurn:
     # Incidents the tools returned this turn, by number: the agent may offer them as choices or
     # say a reply is about one of them.
     seen: dict[str, dict] = field(default_factory=dict)
+    # Verified topics the catalog offered this turn, by id: the only ones respond may suggest.
+    topics: dict[str, Topic] = field(default_factory=dict)
     used_incidents: bool = False
     done: tuple | None = None  # (StoredAction, record) once a change was written this turn
 
@@ -123,8 +127,9 @@ class Tool:
     # must happen even if another call in that step finishes the turn).
     first: bool = False
     # What this tool lets Genie do for the person, in their terms, for "what can you do?" and for
-    # suggesting what Genie can help with (`capability_summary`). Empty for tools that are only
-    # part of how Genie works (replying, confirming).
+    # suggesting what Genie can help with (capabilities.py). Empty for tools that are only part of
+    # how Genie works (replying, confirming). Keep it to a few words: the fixed "what can you do?"
+    # reply joins all of them into one spoken line, and a test holds it to the reply word limit.
     capability: str = ""
 
     def spec(self) -> dict:
@@ -188,18 +193,48 @@ def _summary(r: dict) -> str:
 # --- read tools -----------------------------------------------------------------------------
 
 
+def _key(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def _offer_topics(t: AgentTurn, query: str) -> str:
+    """The verified topics nearest a search that did not answer, recorded on the turn so respond
+    may suggest them, as text for the agent. Empty with the catalog off or nothing near enough."""
+    topics = [
+        topic
+        for topic in topic_catalog.suggest(query)
+        if _key(topic.question) not in t.searched  # asked this turn and not answered: never offered
+    ]
+    if not topics:
+        return ""
+    for topic in topics:
+        t.topics[topic.id] = topic
+    # Ids only: Genie names the topics after the reply, so the agent is not given their names and
+    # cannot word them into its own text.
+    return (
+        f"\nVerified answerable topics near this, ranked, which you may offer by passing their ids "
+        f'in respond "suggestions": {", ".join(topic.id for topic in topics)}. Genie names them to '
+        "the user after your reply; do not describe or refer to them."
+    )
+
+
 def _search_knowledge_base(t: AgentTurn, data: dict) -> Outcome:
     query = _text(data, "query", MAX_QUERY_CHARS) or t.question
-    key = " ".join(query.lower().split())
+    key = _key(query)
     if key in t.searched:
-        return Observation(f'"{query}" was already searched in this turn; it did not answer the question.')
+        return Observation(
+            f'"{query}" was already searched in this turn; it did not answer the question.'
+            + _offer_topics(t, query)
+        )
     chunks = t.search(query)
     answer = pipeline.answer_from_passages(t.question, chunks)
     if answer is not None:
         return Final(answer)
     if not chunks:
-        return Observation(f'The knowledge base has nothing relevant to "{query}".')
-    return Observation(f'Passages were found for "{query}", but they do not answer the question.')
+        return Observation(f'The knowledge base has nothing relevant to "{query}".' + _offer_topics(t, query))
+    return Observation(
+        f'Passages were found for "{query}", but they do not answer the question.' + _offer_topics(t, query)
+    )
 
 
 def _get_incident(t: AgentTurn, data: dict) -> Outcome:
@@ -276,6 +311,7 @@ def _respond(t: AgentTurn, data: dict) -> Outcome:
     spoken = " ".join(str(data.get("spoken") or "").split()) or strip_markdown(answer)
     spoken = enforce_word_cap(spoken, get_settings().voice_max_words, llm.shorten)
     reason = str(data.get("reason") or "other")
+    answer, spoken, topics = _with_suggestions(t, answer, spoken, _suggested(t, data))
     # The name is added here, never by the model (personalize.py decides when it is due).
     if reason in ("not_found", "cannot_do"):
         answer, spoken = personalize.apologize(answer, spoken)
@@ -307,8 +343,52 @@ def _respond(t: AgentTurn, data: dict) -> Outcome:
             kind="incident" if (t.used_incidents or record or choices) else "kb",
             incident=actions.card(record) if record else None,
             choices=choices,
+            suggestions=[TopicSuggestion(id=x.id, label=x.label, question=x.question) for x in topics],
         )
     )
+
+
+def _suggested(t: AgentTurn, data: dict) -> list[Topic]:
+    """The topics respond asked to suggest that may be: only ids the catalog offered this turn,
+    each once, none whose question was searched this turn without an answer, at most
+    TOPIC_SUGGESTIONS_K, and only labels that pass the spoken-line checks."""
+    s = get_settings()
+    asked = data.get("suggestions") if isinstance(data.get("suggestions"), list) else []
+    ids = [i for i in dict.fromkeys(str(v).strip() for v in asked) if i in t.topics]
+    topics = [t.topics[i] for i in ids if _key(t.topics[i].question) not in t.searched]
+    return [x for x in topics if check_spoken_line(x.label, s.topic_label_max_words)][: s.topic_suggestions_k]
+
+
+def _pick_lead_in(question: str) -> str:
+    """One of SUGGESTION_LEAD_INS, by hashing the question, as the canned acknowledgements are."""
+    from .talker import _pick  # talker is built on capabilities, which is built on this module
+
+    return _pick(SUGGESTION_LEAD_INS, question)
+
+
+def _with_suggestions(
+    t: AgentTurn, answer: str, spoken: str, topics: list[Topic]
+) -> tuple[str, str, list[Topic]]:
+    """The reply with the suggestions added by code: a fixed lead-in (picked by hashing the
+    question) and the topics' labels, after the written and the spoken reply. The spoken reply is
+    then the agent's short line, if it passes the spoken-line checks, or a fixed one; suggestions
+    that would take it over VOICE_MAX_WORDS (with the name added) are left out."""
+    if not topics:
+        return answer, spoken, []
+    from . import capabilities  # built on this module's TOOLS
+
+    name = personalize.current().name
+    # Room for "Sorry, <name>." or ", <name>", which may be added afterwards.
+    limit = get_settings().voice_max_words - (word_count(APOLOGY_PREFIX.format(name=name)) if name else 0)
+    line = check_spoken_line(spoken) or NOT_COVERED_SPOKEN
+    while topics:
+        offer = _pick_lead_in(t.question).format(
+            topics=capabilities.join_items([x.label for x in topics])
+        )
+        if word_count(f"{line} {offer}") <= limit:
+            return f"{answer}\n\n{offer}", f"{line} {offer}", topics
+        topics = topics[:-1]
+    return answer, spoken, []
 
 
 # --- tools that change incidents (offered only when actions.allowed()) ------------------------
@@ -410,7 +490,7 @@ TOOLS: dict[str, Tool] = {
                 "required": ["query"],
             },
             _search_knowledge_base,
-            capability="answer questions about voice AI from the knowledge base",
+            capability="answer voice AI questions",
         ),
         Tool(
             "get_incident",
@@ -422,7 +502,7 @@ TOOLS: dict[str, Tool] = {
                 "required": ["number"],
             },
             _get_incident,
-            capability="give you the latest on an IT incident",
+            capability="give updates on incidents",
         ),
         Tool(
             "find_incidents",
@@ -442,7 +522,7 @@ TOOLS: dict[str, Tool] = {
                 "required": ["purpose"],
             },
             _find_incidents,
-            capability="find incidents by what they affect or by state, priority and team",
+            capability="find incidents by system, state, priority or team",
         ),
         Tool(
             "list_active_p1s",
@@ -451,22 +531,26 @@ TOOLS: dict[str, Tool] = {
             {"type": "object", "properties": {}},
             _list_active_p1s,
             # Written as it is said: a model-written line with a digit is never spoken.
-            capability="tell you which priority one incidents are active",
+            capability="list the active priority one incidents",
         ),
         Tool(
             "continue_previous_answer",
-            "Go on with the last answer from the knowledge base or an incident, when the user asks "
-            "to hear more of it: says what its sources hold beyond what was already said. Ends the "
-            "turn, unless there is no such answer or nothing more to say.",
+            "Go on with the last answer from the knowledge base or an incident, from the same "
+            "sources it came from, when the user's message adds no subject of its own and only asks "
+            "for more of that answer, asks it to carry on from where it stopped, or accepts the "
+            "offer it ended with: says what its sources hold beyond what was already said, including what was "
+            "offered. Ends the turn, unless there is no such answer or nothing more to say.",
             {"type": "object", "properties": {}},
             _continue_previous_answer,
             available=_can_continue,
-            capability="go into more detail on my last answer",
+            capability="go deeper on my last answer",
         ),
         Tool(
             "respond",
             "Reply to the user yourself: ask which one, say something was not found or cannot be "
-            "done, or report a change just written. Never states facts no tool returned. Ends the turn.",
+            "done, or report a change just written. Never states facts no tool returned, never names "
+            "topics Genie could help with (pass suggestion ids instead) and never says how Genie "
+            "works. Ends the turn.",
             {
                 "type": "object",
                 "properties": {
@@ -477,6 +561,12 @@ TOOLS: dict[str, Tool] = {
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "Numbers of incidents offered to pick from.",
+                    },
+                    "suggestions": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Ids of topics a tool result in this turn listed as verified "
+                        "answerable, to offer the user. Empty when none were listed.",
                     },
                     "incident_number": {
                         "type": "string",
@@ -521,7 +611,7 @@ TOOLS: dict[str, Tool] = {
             },
             _propose_change,
             available=_can_act,
-            capability="change an incident or add a work note once you confirm",
+            capability="change incidents once you confirm",
         ),
         Tool(
             "confirm_pending_action",
@@ -628,7 +718,11 @@ def _loop(t: AgentTurn) -> ChatResponse:
             resp = _client().converse(
                 modelId=s.agent_model_id,
                 system=[
-                    {"text": agent_system_prompt(s.spoken_target_words, s.respond_capabilities_enabled)}
+                    {
+                        "text": agent_system_prompt(
+                            s.spoken_target_words, s.respond_capabilities_enabled, s.spoken_line_max_words
+                        )
+                    }
                 ],
                 messages=messages,
                 toolConfig={

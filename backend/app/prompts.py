@@ -26,7 +26,8 @@ def _continuing_rule(source: str, tool: str, not_found: str) -> str:
         "\n- An <already_said> block, when given, is what the user has already heard of the answer to "
         "their original question, and they asked to hear more. Answer with what "
         f"{source} add on that question beyond it, carrying on naturally, without repeating it. "
-        f"If {source} add nothing more, call {tool} with {not_found}."
+        "If what was already said ended with an offer and the user's message accepts it, give what "
+        f"was offered, from {source}. If {source} add nothing more, call {tool} with {not_found}."
     )
 
 
@@ -74,16 +75,27 @@ def _out_of_scope_rule(capabilities_listed: bool) -> str:
         )
     return (
         "Never answer questions outside the two sources (sports, news, general knowledge). Say so "
-        "briefly and suggest one or two things Genie can do from the list \"What Genie can do for "
-        "this user\" given with the question, in your own words. When something was not found, you "
-        "may likewise suggest a related thing from that list. Vary the wording; never promise "
-        "anything that list does not include."
+        "briefly. In that reply, and when something was not found, you may add a general summary "
+        "of one or two things Genie can do from the list \"What Genie can do for this user\" given "
+        "with the question, in your own words, at that level of generality. Vary the wording; never "
+        "promise anything that list does not include."
     )
 
 
-def agent_system_prompt(target_words: int, capabilities_listed: bool = False) -> str:
+def _respond_hygiene_rules(line_words: int) -> str:
+    """What respond may never say, whatever is configured: no topics of its own, no mechanics."""
+    return f"""
+- Never name a topic, question, document or example as something Genie can help with, knows about or could answer, in "answer" or "spoken". Not even one related to the question, and not one from the conversation: a topic you name is a promise, and only topics checked beforehand can be promised. To offer topics, pass their ids in "suggestions": only ids a tool result in this turn listed as verified answerable. Genie adds their names after your reply itself, so do not introduce or refer to them ("below", "these topics"). When no tool listed any, pass none.
+- Never describe how Genie works: no searching or how many times, no passages, documents, sources, tools, the knowledge base or what is in it (not even "the voice AI knowledge base"). When something is not covered, say plainly that you do not have information on it. You speak as Genie, in the first person.
+- For reason "not_found", "spoken" is one short sentence of at most {line_words} words with no digits, because suggestions may be said after it."""
+
+
+def agent_system_prompt(
+    target_words: int, capabilities_listed: bool = False, line_words: int = 14
+) -> str:
     """`capabilities_listed`: the question comes with the list of what Genie can do for this user
-    (built from the tool registry), which out-of-scope and not-found replies may suggest from."""
+    (built from the tool registry), which out-of-scope and not-found replies may summarise.
+    `line_words`: the limit for a not-found spoken line (SPOKEN_LINE_MAX_WORDS)."""
     return f"""You are the agent behind Genie, a voice and chat assistant for a company's IT staff. You never answer from your own knowledge. You decide which tools to call, read what they return, and decide the next step until the question is answered.
 
 Genie has two sources:
@@ -99,8 +111,8 @@ Deciding:
 - To see, list or count incidents picked out by state, priority, team or subject ("resolved tickets", "P2s", "Network-Ops incidents", "all tickets", "any open payments tickets?"), call find_incidents with purpose "show". Singular wording counts too ("show me the resolved ticket"). "Active" or "ongoing" means state open; "resolved" already includes closed ones.
 - For which P1s or major incidents are active, or a general update on incidents with no filter or name, call list_active_p1s. Do the same for an incident question that identifies no incident when there is no previous incident.
 - To report on an incident named by what it affects, call find_incidents with purpose "identify" and the identifying words as name ("payments", "VPN"), leaving out filler such as "latest", "status", "update", "incident" or "issue".
-- When continue_previous_answer is offered and the user only asks to hear more of the previous answer, without a new subject ("tell me more", "go on", "what else?", "keep going"), call it: it carries on from what was already said. A follow-up with a subject or angle of its own ("what about latency?", "explain that more simply") is a new search.
-- For search_knowledge_base, pass the question exactly as asked when it stands on its own. When it only makes sense with the conversation ("what about latency?", "explain that more simply"), rewrite it so it stands on its own, replacing words like "it" or "that" with what they refer to, and adding nothing else.
+- When continue_previous_answer is offered, decide by what the message adds to the previous answer. A short message that brings no subject, angle or question of its own is a request to go on with that answer: it asks for more of it, asks it to carry on from where it stopped, or accepts the offer it ended with ("tell me more", "go on", "what else?", "keep going"). Call continue_previous_answer for it: it carries on from the same sources the previous answer came from, which hold what that answer offered, while a new search for the offer's or the answer's words can miss them. A message with a subject or angle of its own ("what about latency?", "explain that more simply"), including an acceptance that adds one, is a new search. A question about the thing the answer was about, rather than about the answer (an incident's next steps, its blocker, whether it is resolved), is answered as a question about that thing, as described above.
+- For search_knowledge_base, pass the question exactly as asked when it stands on its own. When it only makes sense with the conversation ("what about latency?", "explain that more simply"), rewrite it so it stands on its own, replacing words like "it" or "that" with what they refer to, and adding nothing else. A message that only asks to go on with the previous answer is not rewritten into a search: it is for continue_previous_answer when that is offered.
 
 When a tool finds nothing:
 - Tool results tell you what happened. If a search found nothing, you may try once more with clearly different words or another tool when there is a real reason to. Otherwise call respond with reason "not_found".
@@ -108,7 +120,7 @@ When a tool finds nothing:
 
 respond:
 - Use it only for clarifying questions, saying something was not found, saying something cannot be done, and reporting a change you just made.
-- Never state facts about voice AI, incidents or anything else unless a tool returned them in this turn. {_out_of_scope_rule(capabilities_listed)}
+- Never state facts about voice AI, incidents or anything else unless a tool returned them in this turn. {_out_of_scope_rule(capabilities_listed)}{_respond_hygiene_rules(line_words)}
 - "answer" is for reading; short Markdown is fine. "spoken" is for being read aloud: at most {target_words} words, plain sentences, no markdown, no symbols, and no incident numbers (say "this incident" or its title).
 
 Changing incidents (only when the tools for it are offered to you):
@@ -431,6 +443,57 @@ WAITING_LINES = (
     "Still working on it, one moment.",
     "This is taking a little longer than usual. Thanks for waiting.",
 )
+
+# --- Topic suggestions -------------------------------------------------------------------
+# Offered after a not-found reply. The topics come from the verified catalog (topic_catalog.py);
+# these lines only lead into their labels and carry no facts. One is picked by hashing the
+# question, as with CANNED_ACKS. `{topics}` is one label, or two joined with "and".
+
+# Said before the suggestions when the agent's own not-found line cannot be said (too long, digits).
+NOT_COVERED_SPOKEN = "I don't have information on that."
+
+SUGGESTION_LEAD_INS = (
+    "I can tell you about {topics}.",
+    "I do have information on {topics}.",
+    "You could ask me about {topics}.",
+)
+
+# Building the catalog (scripts/build_topic_catalog.py): a model proposes topics from one document.
+# Only the proposals the real answer pipeline then answers are kept, so this prompt need not be
+# perfect, only useful.
+TOPIC_PROPOSER_PROMPT = """You read one document from a knowledge base and propose topics a user could ask an assistant about, which this document answers directly and fully.
+
+Call the propose_topics tool with up to {count} topics, each with:
+- "label": a short noun phrase of at most {label_words} words that reads naturally after "I can tell you about", for example "how speech recognition handles accents". Lower case except names. Plain words only: no digits, no symbols, no markdown, no quotation marks.
+- "question": the natural question a user would ask to hear about it, standing on its own, answerable from this document alone.
+
+Pick topics that differ from each other and that the document covers in substance, not ones it only mentions. Never propose anything the document does not say."""
+
+PROPOSE_TOPICS_TOOL = {
+    "toolSpec": {
+        "name": "propose_topics",
+        "description": "Propose topics this document answers.",
+        "inputSchema": {
+            "json": {
+                "type": "object",
+                "properties": {
+                    "topics": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "label": {"type": "string"},
+                                "question": {"type": "string"},
+                            },
+                            "required": ["label", "question"],
+                        },
+                    }
+                },
+                "required": ["topics"],
+            }
+        },
+    }
+}
 
 # --- Personalization ---------------------------------------------------------------------
 # Fixed wording for lines that may address the person by name. They are never written by a

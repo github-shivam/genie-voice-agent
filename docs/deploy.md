@@ -105,6 +105,32 @@ IAM → Roles → **Create role** → trusted entity **AWS service, EC2**. Add a
   ```
 
   Create the `genie_agent_actions` table first (step 8's seed script does it, or by hand: partition key `user_id` String, with TTL on `expires_at`).
+- `CONTINUE_ANSWER_ENABLED` (default `true`) remembers each account's last grounded answer so "tell me more" can go on with it. It needs the `genie_answer_memory` table (step 8's seed script creates it, or by hand: partition key `user_id` String, with TTL on `expires_at`) and one more statement. Without it, answers still work: each one logs "Could not remember the answer" and "tell me more" searches again instead.
+
+  ```json
+  {
+    "Sid": "GenieAnswerMemory",
+    "Effect": "Allow",
+    "Action": ["dynamodb:GetItem", "dynamodb:PutItem"],
+    "Resource": "arn:aws:dynamodb:<region>:<account-id>:table/genie_answer_memory"
+  }
+  ```
+- `TOPIC_CATALOG_ENABLED` (default `false`) offers verified topics when something is not found (see the README). Turn it on in the `genie/backend` secret only once the catalog exists and the role has the statement below. Build the catalog from a machine with your own credentials: `python -m scripts.build_topic_catalog` creates the `genie_topic_catalog` table (on demand; partition key `version` String, sort key `topic_id` String) and fills it. The role then needs to read the table, and to call the embedding model (`TOPIC_EMBEDDING_MODEL_ID`, Titan Text Embeddings V2), which the `Bedrock` statement above already allows when its resource is `*`; a narrowed one must list `arn:aws:bedrock:<region>::foundation-model/amazon.titan-embed-text-v2:0`. `bedrock:ListIngestionJobs` is optional: with it, the backend warns at startup when the knowledge base was synced after the catalog was built. If the table or a permission is missing, answers still work, without suggestions, and the backend logs one warning saying what is missing.
+
+  ```json
+  {
+    "Sid": "GenieTopicCatalog",
+    "Effect": "Allow",
+    "Action": ["dynamodb:GetItem", "dynamodb:Query"],
+    "Resource": "arn:aws:dynamodb:<region>:<account-id>:table/genie_topic_catalog"
+  },
+  {
+    "Sid": "GenieTopicCatalogFreshness",
+    "Effect": "Allow",
+    "Action": "bedrock:ListIngestionJobs",
+    "Resource": "arn:aws:bedrock:<region>:<account-id>:knowledge-base/<kb-id>"
+  }
+  ```
 
 Attach the role: instance → Actions → Security → **Modify IAM role**.
 

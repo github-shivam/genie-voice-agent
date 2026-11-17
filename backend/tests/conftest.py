@@ -167,6 +167,21 @@ class MemTable:
     def scan(self, **kwargs):
         return {"Items": copy.deepcopy(list(self.items.values()))}
 
+    def delete_item(self, Key):
+        self.items.pop(self._key(Key), None)
+
+    def batch_writer(self):
+        table = self
+
+        class Batch:
+            def __enter__(self):
+                return table
+
+            def __exit__(self, *exc):
+                return False
+
+        return Batch()
+
 
 class MemDynamo:
     """Stand-in for boto3.resource("dynamodb") with the two incident tables."""

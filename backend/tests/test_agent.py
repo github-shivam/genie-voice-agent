@@ -108,7 +108,10 @@ def test_a_kb_question_takes_one_agent_call_and_is_answered_from_the_passages(kb
     assert len(fake.requests) == 1
     req = fake.requests[0]
     assert fake.choice() == {"any": {}}  # the model must call a tool, and picks which
-    assert req["system"] == [{"text": agent_system_prompt(Settings(_env_file=None).spoken_target_words)}]
+    defaults = Settings(_env_file=None)
+    assert req["system"] == [
+        {"text": agent_system_prompt(defaults.spoken_target_words, defaults.respond_capabilities_enabled)}
+    ]
     assert "temperature" not in req["inferenceConfig"]
     assert fake.text().endswith("Question: How does STT work?")
     assert "Incident discussed in the previous answer: none" in fake.text()

@@ -98,6 +98,15 @@ class IncidentChoice(BaseModel):
     group: str = ""
 
 
+class TopicSuggestion(BaseModel):
+    """A topic from the verified catalog (topic_catalog.py), offered after a not-found reply.
+    Asking `question` is answered: it was checked against the knowledge base."""
+
+    id: str
+    label: str
+    question: str
+
+
 class ActionChange(BaseModel):
     """One field of an incident as it is now and as the proposed change would leave it."""
 
@@ -136,6 +145,9 @@ class ChatResponse(BaseModel):
     # Incidents offered for the person to pick from ("which one?"), so the voice screen can show
     # them while the same list is read out.
     choices: list[IncidentChoice] = []
+    # Verified topics offered when something was not found: shown as buttons that ask `question`,
+    # and said after the reply in voice mode. Only topics a tool returned in this turn.
+    suggestions: list[TopicSuggestion] = []
     # Small talk the talking agent handled itself: "chat". With `repeat` there is nothing new
     # to say; the client plays the previous spoken answer again.
     repeat: bool = False
