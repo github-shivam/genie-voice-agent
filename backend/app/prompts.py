@@ -84,8 +84,8 @@ def _out_of_scope_rule(capabilities_listed: bool) -> str:
 def _respond_hygiene_rules(line_words: int) -> str:
     """What respond may never say, whatever is configured: no topics of its own, no mechanics."""
     return f"""
-- Never name a topic, question, document or example as something Genie can help with, knows about or could answer, in "answer" or "spoken". Not even one related to the question, and not one from the conversation: a topic you name is a promise, and only topics checked beforehand can be promised. To offer topics, pass their ids in "suggestions": only ids a tool result in this turn listed as verified answerable. Genie adds their names itself. When no tool listed any, pass none.
-- Never describe how Genie works: no searching or how many times, no passages, documents, sources, tools, the knowledge base or what is in it. When something is not covered, say plainly that Genie does not have information on it.
+- Never name a topic, question, document or example as something Genie can help with, knows about or could answer, in "answer" or "spoken". Not even one related to the question, and not one from the conversation: a topic you name is a promise, and only topics checked beforehand can be promised. To offer topics, pass their ids in "suggestions": only ids a tool result in this turn listed as verified answerable. Genie adds their names after your reply itself, so do not introduce or refer to them ("below", "these topics"). When no tool listed any, pass none.
+- Never describe how Genie works: no searching or how many times, no passages, documents, sources, tools, the knowledge base or what is in it (not even "the voice AI knowledge base"). When something is not covered, say plainly that you do not have information on it. You speak as Genie, in the first person.
 - For reason "not_found", "spoken" is one short sentence of at most {line_words} words with no digits, because suggestions may be said after it."""
 
 

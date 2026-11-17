@@ -209,10 +209,12 @@ def _offer_topics(t: AgentTurn, query: str) -> str:
         return ""
     for topic in topics:
         t.topics[topic.id] = topic
-    lines = "\n".join(f"- {topic.id}: {topic.label}" for topic in topics)
+    # Ids only: Genie names the topics after the reply, so the agent is not given their names and
+    # cannot word them into its own text.
     return (
-        "\nVerified answerable topics near this, which you may offer by passing their ids in respond "
-        f'"suggestions" (Genie names them; never name them yourself):\n{lines}'
+        f"\nVerified answerable topics near this, ranked, which you may offer by passing their ids "
+        f'in respond "suggestions": {", ".join(topic.id for topic in topics)}. Genie names them to '
+        "the user after your reply; do not describe or refer to them."
     )
 
 

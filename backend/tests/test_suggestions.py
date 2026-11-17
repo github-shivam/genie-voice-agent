@@ -55,8 +55,9 @@ def test_the_agent_is_shown_the_verified_topics_with_their_ids(catalog, kb, agen
     fake = agent_script(("search_knowledge_base", {"query": "voice AI call flows"}), _respond([]))
     agent.run("I want to know about voice AI call flows.")
     result = fake.results(1)[0]
-    assert "Verified answerable topics" in result
-    assert "- t1: streaming versus batch recognition" in result and "- t2: choosing a TTS engine" in result
+    assert "Verified answerable topics" in result and "t1, t2" in result
+    # Only ids: the agent is never given the names, so it cannot word them into its own reply.
+    assert ASR.label not in result and TTS.label not in result and ASR.question not in result
     assert catalog["queries"] == ["voice AI call flows"]  # suggestions are for what was searched
 
 
