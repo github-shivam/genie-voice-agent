@@ -94,6 +94,20 @@ export async function endOfTurn(partial, history, signal) {
   return res.json();
 }
 
+// Something said while Genie works on `previous`: does it go on with that question, ask a new one or
+// cancel it? Resolves with { relation: "continuation" | "new_question" | "cancel", source }. The
+// backend answers "new_question" when its model is off or slow.
+export async function voiceRelation(previous, utterance, history, signal) {
+  const res = await fetch("/api/voice/relation", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ previous, utterance, history }),
+    signal,
+  });
+  if (!res.ok) throw await failure(res, "Could not tell what that meant");
+  return res.json();
+}
+
 // A new id for a chat request.
 export function newRequestId() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();

@@ -21,6 +21,20 @@
     {"partial": "and also", "complete": false, "history": "kb_stt"},
     {"partial": "Tell me about barge-in and", "complete": false}
   ],
+  "relation": [
+    {"previous": "What is the difference between", "utterance": "batch and streaming speech to text", "relation": "continuation"},
+    {"previous": "What's the latest on the", "utterance": "payments outage", "relation": "continuation"},
+    {"previous": "Who is blocking the VPN outage?", "utterance": "and how long until it's fixed", "relation": "continuation"},
+    {"previous": "What's the latest on the payments outage?", "utterance": "sorry, I mean the VPN one", "relation": "continuation"},
+    {"previous": "How does speech to text work?", "utterance": "in noisy rooms especially", "relation": "continuation"},
+    {"previous": "How does speech to text work?", "utterance": "actually, which P1s are active?", "relation": "new_question"},
+    {"previous": "What is SSML used for?", "utterance": "what's word error rate", "relation": "new_question"},
+    {"previous": "Is the order sync problem resolved?", "utterance": "how do I reduce latency in a voice bot", "relation": "new_question"},
+    {"previous": "Explain word error rate", "utterance": "never mind", "relation": "cancel"},
+    {"previous": "What's the latest on the payments outage?", "utterance": "stop, forget it", "relation": "cancel"},
+    {"previous": "How do I reduce latency in a voice bot?", "utterance": "cancel that", "relation": "cancel"},
+    {"previous": "Which P1 incidents are active?", "utterance": "oh wait, don't worry about it", "relation": "cancel"}
+  ],
   "talker_reply": [
     {"q": "hello", "category": "greeting"},
     {"q": "hey genie, how are you?", "category": "greeting"},

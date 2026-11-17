@@ -6,6 +6,7 @@ import {
   chatStream,
   confirmAction,
   endOfTurn,
+  voiceRelation,
   greeting,
   logout as apiLogout,
   newRequestId,
@@ -30,7 +31,7 @@ import { hasWords, isEchoOfPlayback } from "./echo.js";
 import { CONTINUATION_WINDOW_MS, VOICE_QUEUE_SIZE, VOICE_QUEUED_CAPTION } from "./config.js";
 import { chatHistory } from "./history.js";
 import { mentionsName } from "./personalize.js";
-import { holdUtterance, mergeQuestions, routeUtterance } from "./turnTaking.js";
+import { actOnRelation, holdUtterance, mergeQuestions, routeUtterance } from "./turnTaking.js";
 import { usageLabel } from "./usage.js";
 
 let nextId = 1;
@@ -174,8 +175,11 @@ export default function App() {
         bargeIn: BARGE_IN,
         justCutIn: now - yieldedAtRef.current < YIELD_WINDOW_MS,
         queueSize: VOICE_QUEUE_SIZE,
+        relationEnabled: !!scribe.turnTaking()?.relation_enabled,
       });
-      if (route === "merge") {
+      if (route === "relation") {
+        judgeRemark(current, text, speechEndedAt);
+      } else if (route === "merge") {
         // They paused mid-thought and went on: ask both parts as one question instead.
         console.info(`[voice] merged a continuation ${now - current.committedAt} ms after the first part`);
         ask(mergeQuestions(current.question, text), {
@@ -363,6 +367,48 @@ export default function App() {
     if (speech.playing) yieldedAtRef.current = Date.now();
     speech.stop();
     return cut;
+  }
+
+  // Barge-in while Genie works on `current` (VITE_VOICE_BARGE_IN, nothing playing, too late to
+  // merge by timing): the backend's model judges whether `text` goes on with that question, asks a
+  // new one or cancels it. If it cannot tell in time, it is a new question, as barge-in always was.
+  async function judgeRemark(current, text, speechEndedAt) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), scribe.turnTaking()?.relation_timeout_ms || 0);
+    const before = messagesRef.current.filter((m) => m.id !== current.userMsgId);
+    let relation = null;
+    try {
+      relation = (await voiceRelation(current.question, text, chatHistory(before), controller.signal)).relation;
+    } catch {
+      // slow or failed: a new question
+    } finally {
+      clearTimeout(timer);
+    }
+    const sameTurn = turnRef.current === current.turn && busyRef.current;
+    const action = actOnRelation(relation, sameTurn);
+    console.info(`[voice] remark while working: ${relation || "unknown"} → ${action}`);
+    if (action === "merge") {
+      ask(mergeQuestions(current.question, text), {
+        voice: true,
+        speechEndedAt,
+        continues: current.requestId,
+        replaces: current.userMsgId,
+      });
+    } else if (action === "cancel") {
+      cancelTurn();
+    } else {
+      ask(text, { voice: true, speechEndedAt });
+    }
+  }
+
+  // Stop working on the current question without asking another (the person said to stop).
+  function cancelTurn() {
+    abortChatRef.current?.abort();
+    turnRef.current++; // the aborted question no longer owns the status
+    currentTurnRef.current = null;
+    speech.stop();
+    setStatus("");
+    setStreaming(false);
   }
 
   // Ask `question`. Options, for voice turns:

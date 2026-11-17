@@ -8,6 +8,7 @@ Groups:
   end_of_turn  has the person finished speaking? (eot.py). One small-model call per case.
   summary      the rolling summary of older turns (summary.py). One small-model call per case.
   talker_reply small talk the talker writes itself (TALKER_REPLIES_ENABLED). Two calls per case.
+  relation     what a remark made while Genie works means (VOICE_RELATION_ENABLED). One call each.
 
 Nothing is written anywhere: changing incidents and the incident editor are forced off.
 """
@@ -170,7 +171,39 @@ def eval_talker_reply(cases: list[dict], workers: int) -> bool:
     return ok == len(cases)
 
 
-GROUPS = {"end_of_turn": eval_end_of_turn, "summary": eval_summary, "talker_reply": eval_talker_reply}
+def eval_relation(cases: list[dict], workers: int) -> bool:
+    """Something said while Genie works on a question: continuation, new question or cancel."""
+    s = get_settings()
+    s.voice_relation_enabled = True
+
+    def run(case):
+        start = time.perf_counter()
+        try:
+            got = eot.classify_relation(case["previous"], case["utterance"], _history(case.get("history")))
+        except Exception as e:  # noqa: BLE001
+            return {**case, "got": f"ERROR {type(e).__name__}: {e}", "ms": 0}
+        return {**case, "got": got, "ms": (time.perf_counter() - start) * 1000}
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(run, cases))
+    right = [r for r in results if r["got"] == r["relation"]]
+    print(f"relation ({len(cases)} cases)")
+    print(f"  right         {_pct(len(right), len(cases))}")
+    times = [r["ms"] for r in results if r["ms"]]
+    if times:
+        print(f"  model time    median {statistics.median(times):.0f} ms")
+    for r in results:
+        if r["got"] != r["relation"]:
+            print(f"  MISS {r['previous']!r} + {r['utterance']!r}: expected {r['relation']}, got {r['got']}")
+    return len(right) == len(cases)
+
+
+GROUPS = {
+    "end_of_turn": eval_end_of_turn,
+    "summary": eval_summary,
+    "talker_reply": eval_talker_reply,
+    "relation": eval_relation,
+}
 
 
 def main() -> int:

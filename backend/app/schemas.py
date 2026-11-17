@@ -52,13 +52,28 @@ class EndOfTurnResponse(BaseModel):
 
 
 class TurnTakingConfig(BaseModel):
-    """What the browser needs to run end-of-turn detection (all from config.py)."""
+    """What the browser needs to run end-of-turn detection, and to ask what a remark made while
+    Genie works means (all from config.py)."""
 
     enabled: bool
     stable_ms: int
     timeout_ms: int
     fallback_silence_ms: int
     max_silence_ms: int
+    relation_enabled: bool = False
+    relation_timeout_ms: int = 0
+
+
+class RelationRequest(BaseModel):
+    # The question Genie is working on, and what the person said while it did.
+    previous: str = Field(min_length=1, max_length=2000)
+    utterance: str = Field(min_length=1, max_length=2000)
+    history: list[HistoryTurn] = Field(default_factory=list, max_length=40)
+
+
+class RelationResponse(BaseModel):
+    relation: Literal["continuation", "new_question", "cancel"]
+    source: Literal["model", "fallback", "off"]
 
 
 class Source(BaseModel):

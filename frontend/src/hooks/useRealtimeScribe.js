@@ -83,6 +83,7 @@ export function useRealtimeScribe({ onCommitted, onFallback, onError, predictEnd
   const lastSentRef = useRef({ text: "", at: 0 });
   const closesRef = useRef([]); // when the server last ended the session, to spot a reconnect loop
   const endOfTurnRef = useRef(null); // decides when to commit, when end-of-turn detection is on
+  const turnTakingRef = useRef(null); // the backend's turn-taking settings, from the token
   const changedAtRef = useRef(0); // when the partial transcript last changed
   const handlers = useRef({});
   handlers.current = { onCommitted, onFallback, onError, predictEndOfTurn };
@@ -177,6 +178,7 @@ export function useRealtimeScribe({ onCommitted, onFallback, onError, predictEnd
   }
 
   function connect(token, language_code, keyterms, turnTaking, { CommitStrategy, RealtimeEvents, Scribe }) {
+    turnTakingRef.current = turnTaking || null;
     const semantic = !!(turnTaking?.enabled && handlers.current.predictEndOfTurn);
     const silenceSecs = turnTaking
       ? (semantic ? turnTaking.max_silence_ms : turnTaking.fallback_silence_ms) / 1000
@@ -289,5 +291,9 @@ export function useRealtimeScribe({ onCommitted, onFallback, onError, predictEnd
 
   useEffect(() => () => teardown(), []);
 
-  return { listening, ready, partial, start, stop, cancel, setMicMuted, micTrack };
+  // The backend's turn-taking settings for this session ({ relation_enabled, relation_timeout_ms,
+  // ... }), or null before a session has started.
+  const turnTaking = () => turnTakingRef.current;
+
+  return { listening, ready, partial, start, stop, cancel, setMicMuted, micTrack, turnTaking };
 }

@@ -377,6 +377,31 @@ END_OF_TURN_TOOL = {
     }
 }
 
+RELATION_SYSTEM_PROMPT = """You listen to one side of a spoken conversation with a voice assistant. The user asked a question, the assistant is still working on it and has said nothing of the answer yet, and the user has just said something more.
+
+Decide how what they just said relates to the question being worked on:
+- "continuation": it goes on with the same question, adds to it or corrects it (the rest of a sentence, a detail, "I mean the VPN one"). The two together are the question.
+- "new_question": it asks something else instead, which should replace the question.
+- "cancel": it only asks the assistant to stop or forget the question, and asks for nothing new.
+
+Call the utterance_relation tool with relation."""
+
+RELATION_TOOL = {
+    "toolSpec": {
+        "name": "utterance_relation",
+        "description": "Say how the new utterance relates to the question being worked on.",
+        "inputSchema": {
+            "json": {
+                "type": "object",
+                "properties": {
+                    "relation": {"type": "string", "enum": ["continuation", "new_question", "cancel"]}
+                },
+                "required": ["relation"],
+            }
+        },
+    }
+}
+
 # Used when the model is off, slow or gave something unusable. Chosen by hashing the question,
 # so a repeated question gets the same line and different questions vary.
 CANNED_ACKS = (

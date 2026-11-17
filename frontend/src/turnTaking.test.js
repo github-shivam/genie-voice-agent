@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createEndOfTurn, holdUtterance, mergeQuestions, routeUtterance } from "./turnTaking.js";
+import { actOnRelation, createEndOfTurn, holdUtterance, mergeQuestions, routeUtterance } from "./turnTaking.js";
 
 const base = {
   busy: true,
@@ -46,9 +46,37 @@ describe("routeUtterance", () => {
     expect(routeUtterance({ ...base, now: 9000, justCutIn: true })).toBe("ask");
   });
 
+  it("with barge-in, lets the model judge a remark when it can, and replaces the question when not", () => {
+    expect(routeUtterance({ ...base, now: 9000, bargeIn: true, relationEnabled: true })).toBe("relation");
+    expect(routeUtterance({ ...base, now: 9000, bargeIn: true, relationEnabled: false })).toBe("ask");
+    // Merging by timing comes first, and needs no model.
+    expect(routeUtterance({ ...base, bargeIn: true, relationEnabled: true })).toBe("merge");
+    // Speaking or idle: there is nothing to judge.
+    expect(routeUtterance({ ...base, now: 9000, bargeIn: true, relationEnabled: true, speaking: true })).toBe("ask");
+    expect(routeUtterance({ ...base, busy: false, bargeIn: true, relationEnabled: true })).toBe("ask");
+  });
+
   it("keeps speech heard while busy for later, or ignores it with queueing off", () => {
     expect(routeUtterance({ ...base, now: 9000 })).toBe("queue");
     expect(routeUtterance({ ...base, now: 9000, queueSize: 0 })).toBe("ignore");
+  });
+});
+
+describe("actOnRelation", () => {
+  it("follows the model's judgement while the question is still being worked on", () => {
+    expect(actOnRelation("continuation", true)).toBe("merge");
+    expect(actOnRelation("new_question", true)).toBe("ask");
+    expect(actOnRelation("cancel", true)).toBe("cancel");
+  });
+
+  it("treats an unknown judgement as a new question, as barge-in always did", () => {
+    expect(actOnRelation(null, true)).toBe("ask");
+    expect(actOnRelation("something else", true)).toBe("ask");
+  });
+
+  it("asks the remark on its own once that question was answered or replaced meanwhile", () => {
+    expect(actOnRelation("continuation", false)).toBe("ask");
+    expect(actOnRelation("cancel", false)).toBe("ask");
   });
 });
 

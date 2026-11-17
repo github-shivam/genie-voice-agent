@@ -12,6 +12,8 @@ from app.prompts import END_OF_TURN_TOOL
 
 from .helpers import TESTER, login
 
+REAL_RELATION = eot.relation
+
 
 class FakeClient:
     def __init__(self, content=None, error=None, delay=0.0):
@@ -168,9 +170,88 @@ def test_the_token_carries_the_turn_taking_settings(monkeypatch):
         "timeout_ms": 700,
         "fallback_silence_ms": 800,
         "max_silence_ms": 2500,
+        "relation_enabled": False,
+        "relation_timeout_ms": 1500,
     }
     _use(monkeypatch, Settings(_env_file=None))
     assert TestClient(main.app).post("/api/stt/token").json()["turn_taking"]["enabled"] is False
+
+
+# --- what a remark made while Genie works means -----------------------------------------------
+
+
+def _relation_settings(monkeypatch, **kw):
+    s = Settings(_env_file=None, **{"voice_relation_enabled": True, **kw})
+    monkeypatch.setattr(main, "get_settings", lambda: s)
+    monkeypatch.setattr(eot, "get_settings", lambda: s)
+    return s
+
+
+def _relation_said(relation):
+    return [{"toolUse": {"toolUseId": "t", "name": "utterance_relation", "input": {"relation": relation}}}]
+
+
+@pytest.mark.parametrize(
+    ("relation", "expected"),
+    [("continuation", "continuation"), ("cancel", "cancel"), ("new_question", "new_question"), ("maybe", None)],
+)
+def test_the_relation_comes_from_a_forced_tool_call(monkeypatch, relation, expected):
+    _relation_settings(monkeypatch, voice_relation_model_id="rel")
+    client = FakeClient(_relation_said(relation))
+    got = eot.classify_relation("what is the", "latency of tts", "User: hi", client=lambda: client)
+    assert got == expected
+    req = client.requests[0]
+    assert req["modelId"] == "rel" and req["toolConfig"]["toolChoice"] == {"tool": {"name": "utterance_relation"}}
+    assert "temperature" not in req["inferenceConfig"]
+    text = req["messages"][0]["content"][0]["text"]
+    assert "Question being worked on: what is the" in text and "What the user just said: latency of tts" in text
+
+
+def test_the_relation_model_is_off_by_default_and_falls_back_to_the_talkers():
+    assert eot.relation_model(Settings(_env_file=None)) == ""
+    s = Settings(_env_file=None, voice_relation_enabled=True, talker_model_id="talker")
+    assert eot.relation_model(s) == "talker"
+
+
+def _ask_relation(**body):
+    return TestClient(main.app).post(
+        "/api/voice/relation", json={"previous": "what is the", "utterance": "latency", **body}
+    )
+
+
+def test_the_relation_route_is_a_new_question_when_off(monkeypatch):
+    monkeypatch.setattr(main, "get_settings", lambda: Settings(_env_file=None))
+    assert _ask_relation().json() == {"relation": "new_question", "source": "off"}
+
+
+def test_the_relation_route_returns_the_models_judgement(monkeypatch):
+    _relation_settings(monkeypatch)
+    seen = []
+    monkeypatch.setattr(main.eot, "relation", lambda p, u, h: seen.append((p, u, h)) or "continuation")
+    res = _ask_relation(history=[{"role": "user", "text": "hello"}])
+    assert res.json() == {"relation": "continuation", "source": "model"}
+    assert seen == [("what is the", "latency", "User: hello")]
+
+
+def test_a_slow_or_failing_relation_model_means_a_new_question(monkeypatch):
+    _relation_settings(monkeypatch, voice_relation_timeout_ms=50)
+    monkeypatch.setattr(main.eot, "relation", lambda p, u, h: time.sleep(0.5) or "cancel")
+    started = time.monotonic()
+    assert _ask_relation().json() == {"relation": "new_question", "source": "fallback"}
+    assert time.monotonic() - started < 0.4
+
+    _relation_settings(monkeypatch)
+    err = ClientError({"Error": {"Code": "ThrottlingException", "Message": "slow"}}, "Converse")
+    monkeypatch.setattr(main.eot, "relation", REAL_RELATION)
+    monkeypatch.setattr(main.eot, "classify_relation", lambda *a, **kw: (_ for _ in ()).throw(err))
+    assert _ask_relation().json() == {"relation": "new_question", "source": "fallback"}
+
+
+def test_the_token_says_when_remarks_can_be_judged(monkeypatch):
+    _relation_settings(monkeypatch, voice_relation_timeout_ms=900)
+    monkeypatch.setattr(main.eleven, "realtime_scribe_token", lambda: "tok")
+    tt = TestClient(main.app).post("/api/stt/token").json()["turn_taking"]
+    assert tt["relation_enabled"] is True and tt["relation_timeout_ms"] == 900
 
 
 def test_the_route_needs_sign_in_and_has_its_own_cap_that_uses_no_questions(monkeypatch, accounts):

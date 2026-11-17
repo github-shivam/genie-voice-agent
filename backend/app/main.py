@@ -30,6 +30,8 @@ from .schemas import (
     EndOfTurnRequest,
     EndOfTurnResponse,
     GreetingResponse,
+    RelationRequest,
+    RelationResponse,
     SttResponse,
     SttTokenResponse,
     TtsRequest,
@@ -133,8 +135,33 @@ def stt_token():
             timeout_ms=s.eot_timeout_ms,
             fallback_silence_ms=s.eot_fallback_silence_ms,
             max_silence_ms=max(s.eot_max_silence_ms, s.eot_fallback_silence_ms),
+            relation_enabled=bool(eot.relation_model(s)),
+            relation_timeout_ms=s.voice_relation_timeout_ms,
         ),
     )
+
+
+@app.post(
+    "/api/voice/relation",
+    response_model=RelationResponse,
+    dependencies=[Depends(turn_taking_guard)],
+)
+async def voice_relation(req: RelationRequest):
+    """What a remark made while Genie works on a question means: it goes on with that question,
+    is a new one, or cancels it. Never fails: off, slow or broken means a new question."""
+    s = get_settings()
+    if not eot.relation_model(s):
+        return RelationResponse(relation="new_question", source="off")
+    with conversation(req.history):
+        history = conversation_render()
+    future = asyncio.get_running_loop().run_in_executor(
+        _turn_taking_pool, eot.relation, req.previous, req.utterance, history
+    )
+    done, _ = await asyncio.wait({future}, timeout=s.voice_relation_timeout_ms / 1000)
+    got = future.result() if done else None
+    if not done:
+        log.info("Remark while working: no answer within %d ms, a new question", s.voice_relation_timeout_ms)
+    return RelationResponse(relation=got or "new_question", source="model" if got else "fallback")
 
 
 # The turn-taking model calls run on threads of their own, so a slow one never holds up a question.

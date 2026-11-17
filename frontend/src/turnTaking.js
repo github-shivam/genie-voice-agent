@@ -13,7 +13,19 @@
 //
 // `current` is the question being prepared: { voice, committedAt, answerAudio }. It may only be
 // merged with while none of its answer has been heard and within `windowMs` of being sent.
-export function routeUtterance({ busy, speaking, current, now, windowMs, bargeIn, justCutIn, queueSize }) {
+//   "relation": barge-in is on and the backend's model may judge it (`relationEnabled`): ask it
+//             whether this goes on with the question, is a new one, or cancels it.
+export function routeUtterance({
+  busy,
+  speaking,
+  current,
+  now,
+  windowMs,
+  bargeIn,
+  justCutIn,
+  queueSize,
+  relationEnabled = false,
+}) {
   if (
     busy &&
     current?.voice &&
@@ -23,8 +35,23 @@ export function routeUtterance({ busy, speaking, current, now, windowMs, bargeIn
   ) {
     return "merge";
   }
-  if (speaking || !busy || bargeIn || justCutIn) return "ask";
+  if (speaking || !busy || justCutIn) return "ask";
+  if (bargeIn) return relationEnabled && current ? "relation" : "ask";
   return queueSize > 0 ? "queue" : "ignore";
+}
+
+// What to do once the model has judged a remark made while Genie worked (`relation` from
+// /api/voice/relation, or null if it could not be asked). `sameTurn`: the question it was about is
+// still the current one and still being worked on.
+//   "merge":  it goes on with that question: ask both as one
+//   "ask":    a new question (also the answer when the model could not judge, as barge-in did)
+//   "cancel": stop working on the question and ask nothing
+//   "ask" too when the question has meanwhile been answered or replaced: then it stands alone.
+export function actOnRelation(relation, sameTurn) {
+  if (!sameTurn) return "ask";
+  if (relation === "continuation") return "merge";
+  if (relation === "cancel") return "cancel";
+  return "ask";
 }
 
 // The question made of a first part and what the person went on to say.

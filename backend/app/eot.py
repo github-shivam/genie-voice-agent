@@ -21,7 +21,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from . import llm
 from .config import Settings, get_settings
-from .prompts import END_OF_TURN_TOOL, EOT_SYSTEM_PROMPT
+from .prompts import END_OF_TURN_TOOL, EOT_SYSTEM_PROMPT, RELATION_SYSTEM_PROMPT, RELATION_TOOL
 
 log = logging.getLogger("voice_ai_genie")
 
@@ -92,6 +92,54 @@ def wait_ms(probability: float | None, s: Settings | None = None) -> int:
     if threshold <= 0 or probability >= threshold:
         return lo
     return round(hi - (probability / threshold) * (hi - lo))
+
+
+RELATIONS = ("continuation", "new_question", "cancel")
+
+
+def relation_model(s: Settings | None = None) -> str:
+    """The model that judges a remark made while Genie works, or "" when that is off."""
+    s = s or get_settings()
+    return (s.voice_relation_model_id or s.talker_model_id) if s.voice_relation_enabled else ""
+
+
+def classify_relation(previous: str, utterance: str, history: str, client: Callable | None = None) -> str | None:
+    """How `utterance`, said while Genie works on `previous`, relates to it: one of RELATIONS, or
+    None when the model is off or gave nothing usable. Raises the usual boto errors."""
+    s = get_settings()
+    model_id = relation_model(s)
+    if not model_id:
+        return None
+    text = f"Conversation before the question:\n{history}\n\n" if history else ""
+    text += f"Question being worked on: {previous}\nWhat the user just said: {utterance}"
+    name = RELATION_TOOL["toolSpec"]["name"]
+    resp = (client or llm._client)().converse(
+        modelId=model_id,
+        system=[{"text": RELATION_SYSTEM_PROMPT}],
+        messages=[{"role": "user", "content": [{"text": text}]}],
+        toolConfig={"tools": [RELATION_TOOL], "toolChoice": {"tool": {"name": name}}},
+        # No temperature: Claude 5 models reject it.
+        inferenceConfig={"maxTokens": s.voice_relation_max_tokens},
+    )
+    data = _tool_input(resp, name)
+    relation = data.get("relation") if data else None
+    return relation if relation in RELATIONS else None
+
+
+def relation(previous: str, utterance: str, history: str) -> str | None:
+    """`classify_relation`, never raising: None when off or failed (the caller treats it as a new
+    question, as before)."""
+    started = time.monotonic()
+    try:
+        got = classify_relation(previous, utterance, history)
+    except (BotoCoreError, ClientError) as e:
+        log.warning("Relation model failed, treating it as a new question: %s", e)
+        return None
+    except Exception:
+        log.exception("Relation model failed, treating it as a new question")
+        return None
+    log.info("Remark while working: %s in %d ms", got or "unknown", (time.monotonic() - started) * 1000)
+    return got
 
 
 def predict(partial: str, history: str, d: EndOfTurnDetector | None = None) -> float | None:

@@ -102,6 +102,14 @@ class Settings(BaseSettings):
     # Measured with Haiku on Bedrock: median about 1.2 s, so a shorter timeout mostly falls back.
     eot_timeout_ms: int = 1500
     eot_max_tokens: int = 60
+    # With VITE_VOICE_BARGE_IN on, something said while Genie works on a question (and nothing is
+    # playing) is judged by a small model (empty = TALKER_MODEL_ID): it goes on with that question
+    # (merged into it), is a new question (replaces it) or cancels it. Off, slow or failing = a new
+    # question, as before.
+    voice_relation_enabled: bool = False
+    voice_relation_model_id: str = ""
+    voice_relation_timeout_ms: int = 1500
+    voice_relation_max_tokens: int = 60
     # Per-IP cap on the turn-taking model calls (end of turn, and what a remark while Genie works
     # means), for the tester. They are not questions, so they never count against the hourly limit.
     turn_taking_rate_limit_per_minute: int = 120
