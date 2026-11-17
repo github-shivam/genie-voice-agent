@@ -59,7 +59,7 @@ class SummaryCache:
 _cache: SummaryCache | None = None
 _pending: set[str] = set()
 _pending_lock = threading.Lock()
-_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="summary")
+_pool = ThreadPoolExecutor(max_workers=get_settings().background_workers, thread_name_prefix="summary")
 
 
 def cache() -> SummaryCache:

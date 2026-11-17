@@ -222,6 +222,7 @@ Every push to `main` runs both test suites, builds two Docker images (the backen
 | `HISTORY_TOKEN_BUDGET`, `HISTORY_TURN_TOKEN_LIMIT`, `HISTORY_CHARS_PER_TOKEN` | How much of the conversation the models see: newest turns within 900 tokens, none over 150, tokens estimated as characters / 4 |
 | `HISTORY_SPOKEN_FOR_VOICE` | Show the models what was said aloud for answers spoken in voice mode (default `false`) |
 | `HISTORY_SUMMARY_ENABLED`, `HISTORY_SUMMARY_MODEL_ID`, `HISTORY_SUMMARY_MAX_WORDS`, `HISTORY_SUMMARY_MAX_TOKENS`, `HISTORY_SUMMARY_CACHE_SIZE` | Fold older turns into a reference-only summary (default `false`; empty model = `TALKER_MODEL_ID`; 80 words; 300 output tokens; 256 cached per instance) |
+| `BACKGROUND_WORKERS` | Threads for work off the answer's path (summaries, remembering answers for "tell me more"), per pool (default 2) |
 | `VITE_HISTORY_SEND_TURNS`, `VITE_HISTORY_SEND_MAX_CHARS` (`frontend/.env`) | Turns sent with each question (default 20, at most 40) and characters per turn (default 4000, the backend's limit) |
 | `VITE_VOICE_BARGE_IN` (`frontend/.env`) | A new question may replace the one being prepared (default `false`); otherwise speech heard while Genie works is merged or kept and asked next. Safest with a headset |
 | `VITE_VOICE_CONTINUATION_WINDOW_MS` (`frontend/.env`) | Speech within this many ms of a question being sent, before any answer audio, is merged into it (default 3000; 0 = off) |

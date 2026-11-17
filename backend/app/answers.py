@@ -136,7 +136,9 @@ def enabled() -> bool:
     return get_settings().continue_answer_enabled and actions.current_actor() is not None
 
 
-_writes = ThreadPoolExecutor(max_workers=2, thread_name_prefix="answer-memory")
+_writes = ThreadPoolExecutor(
+    max_workers=get_settings().background_workers, thread_name_prefix="answer-memory"
+)
 
 
 def _put(answer: StoredAnswer) -> None:

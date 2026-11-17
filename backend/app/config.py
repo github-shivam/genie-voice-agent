@@ -161,6 +161,9 @@ class Settings(BaseSettings):
     history_summary_max_words: int = 80
     history_summary_max_tokens: int = 300
     history_summary_cache_size: int = 256
+    # Threads for work done off the answer's path: making summaries, and remembering answers for
+    # "tell me more" (each has its own pool of this size).
+    background_workers: int = 2
     # Voice turns only: speak the answer a sentence at a time, as the model writes it, instead of
     # after the whole spoken field. Faster to start, but a sentence already spoken can no longer be
     # rewritten, so the spoken answer is then whole sentences cut at VOICE_MAX_WORDS.
