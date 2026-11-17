@@ -123,8 +123,9 @@ class Tool:
     # must happen even if another call in that step finishes the turn).
     first: bool = False
     # What this tool lets Genie do for the person, in their terms, for "what can you do?" and for
-    # suggesting what Genie can help with (`capability_summary`). Empty for tools that are only
-    # part of how Genie works (replying, confirming).
+    # suggesting what Genie can help with (capabilities.py). Empty for tools that are only part of
+    # how Genie works (replying, confirming). Keep it to a few words: the fixed "what can you do?"
+    # reply joins all of them into one spoken line, and a test holds it to the reply word limit.
     capability: str = ""
 
     def spec(self) -> dict:
@@ -410,7 +411,7 @@ TOOLS: dict[str, Tool] = {
                 "required": ["query"],
             },
             _search_knowledge_base,
-            capability="answer questions about voice AI from the knowledge base",
+            capability="answer voice AI questions",
         ),
         Tool(
             "get_incident",
@@ -422,7 +423,7 @@ TOOLS: dict[str, Tool] = {
                 "required": ["number"],
             },
             _get_incident,
-            capability="give you the latest on an IT incident",
+            capability="give updates on incidents",
         ),
         Tool(
             "find_incidents",
@@ -442,7 +443,7 @@ TOOLS: dict[str, Tool] = {
                 "required": ["purpose"],
             },
             _find_incidents,
-            capability="find incidents by what they affect or by state, priority and team",
+            capability="find incidents by system, state, priority or team",
         ),
         Tool(
             "list_active_p1s",
@@ -451,7 +452,7 @@ TOOLS: dict[str, Tool] = {
             {"type": "object", "properties": {}},
             _list_active_p1s,
             # Written as it is said: a model-written line with a digit is never spoken.
-            capability="tell you which priority one incidents are active",
+            capability="list the active priority one incidents",
         ),
         Tool(
             "continue_previous_answer",
@@ -461,7 +462,7 @@ TOOLS: dict[str, Tool] = {
             {"type": "object", "properties": {}},
             _continue_previous_answer,
             available=_can_continue,
-            capability="go into more detail on my last answer",
+            capability="go deeper on my last answer",
         ),
         Tool(
             "respond",
@@ -521,7 +522,7 @@ TOOLS: dict[str, Tool] = {
             },
             _propose_change,
             available=_can_act,
-            capability="change an incident or add a work note once you confirm",
+            capability="change incidents once you confirm",
         ),
         Tool(
             "confirm_pending_action",

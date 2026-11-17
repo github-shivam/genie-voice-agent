@@ -105,6 +105,16 @@ IAM → Roles → **Create role** → trusted entity **AWS service, EC2**. Add a
   ```
 
   Create the `genie_agent_actions` table first (step 8's seed script does it, or by hand: partition key `user_id` String, with TTL on `expires_at`).
+- `CONTINUE_ANSWER_ENABLED` (default `true`) remembers each account's last grounded answer so "tell me more" can go on with it. It needs the `genie_answer_memory` table (step 8's seed script creates it, or by hand: partition key `user_id` String, with TTL on `expires_at`) and one more statement. Without it, answers still work: each one logs "Could not remember the answer" and "tell me more" searches again instead.
+
+  ```json
+  {
+    "Sid": "GenieAnswerMemory",
+    "Effect": "Allow",
+    "Action": ["dynamodb:GetItem", "dynamodb:PutItem"],
+    "Resource": "arn:aws:dynamodb:<region>:<account-id>:table/genie_answer_memory"
+  }
+  ```
 
 Attach the role: instance → Actions → Security → **Modify IAM role**.
 

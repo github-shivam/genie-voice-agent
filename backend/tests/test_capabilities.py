@@ -61,6 +61,15 @@ def test_only_tools_available_now_are_described(monkeypatch):
     assert "weather" not in capabilities.for_model()
 
 
+def test_the_fixed_reply_fits_the_reply_limit_even_with_every_tool_available(monkeypatch):
+    """Every capability counts, including the owner-only ones: the fixed reply must still be a line
+    the talker's own replies would be allowed to say."""
+    every = {name: dataclasses.replace(t, available=lambda: True) for name, t in agent.TOOLS.items()}
+    monkeypatch.setattr(agent, "TOOLS", every)
+    words = len(capabilities.reply().split())
+    assert words <= Settings(_env_file=None).talker_reply_max_words, capabilities.reply()
+
+
 def test_tools_without_a_capability_are_not_abilities():
     names = {t.name for t in capabilities.available()}
     assert "respond" not in names and "confirm_pending_action" not in names
