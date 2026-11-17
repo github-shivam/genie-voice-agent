@@ -535,9 +535,11 @@ TOOLS: dict[str, Tool] = {
         ),
         Tool(
             "continue_previous_answer",
-            "Go on with the last answer from the knowledge base or an incident, when the user asks "
-            "to hear more of it: says what its sources hold beyond what was already said. Ends the "
-            "turn, unless there is no such answer or nothing more to say.",
+            "Go on with the last answer from the knowledge base or an incident, from the same "
+            "sources it came from, when the user's message adds no subject of its own and only asks "
+            "for more of that answer, asks it to carry on from where it stopped, or accepts the "
+            "offer it ended with: says what its sources hold beyond what was already said, including what was "
+            "offered. Ends the turn, unless there is no such answer or nothing more to say.",
             {"type": "object", "properties": {}},
             _continue_previous_answer,
             available=_can_continue,

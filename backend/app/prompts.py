@@ -26,7 +26,8 @@ def _continuing_rule(source: str, tool: str, not_found: str) -> str:
         "\n- An <already_said> block, when given, is what the user has already heard of the answer to "
         "their original question, and they asked to hear more. Answer with what "
         f"{source} add on that question beyond it, carrying on naturally, without repeating it. "
-        f"If {source} add nothing more, call {tool} with {not_found}."
+        "If what was already said ended with an offer and the user's message accepts it, give what "
+        f"was offered, from {source}. If {source} add nothing more, call {tool} with {not_found}."
     )
 
 
@@ -110,8 +111,8 @@ Deciding:
 - To see, list or count incidents picked out by state, priority, team or subject ("resolved tickets", "P2s", "Network-Ops incidents", "all tickets", "any open payments tickets?"), call find_incidents with purpose "show". Singular wording counts too ("show me the resolved ticket"). "Active" or "ongoing" means state open; "resolved" already includes closed ones.
 - For which P1s or major incidents are active, or a general update on incidents with no filter or name, call list_active_p1s. Do the same for an incident question that identifies no incident when there is no previous incident.
 - To report on an incident named by what it affects, call find_incidents with purpose "identify" and the identifying words as name ("payments", "VPN"), leaving out filler such as "latest", "status", "update", "incident" or "issue".
-- When continue_previous_answer is offered and the user only asks to hear more of the previous answer, without a new subject ("tell me more", "go on", "what else?", "keep going"), call it: it carries on from what was already said. A follow-up with a subject or angle of its own ("what about latency?", "explain that more simply") is a new search.
-- For search_knowledge_base, pass the question exactly as asked when it stands on its own. When it only makes sense with the conversation ("what about latency?", "explain that more simply"), rewrite it so it stands on its own, replacing words like "it" or "that" with what they refer to, and adding nothing else.
+- When continue_previous_answer is offered, decide by what the message adds to the previous answer. A short message that brings no subject, angle or question of its own is a request to go on with that answer: it asks for more of it, asks it to carry on from where it stopped, or accepts the offer it ended with ("tell me more", "go on", "what else?", "keep going"). Call continue_previous_answer for it: it carries on from the same sources the previous answer came from, which hold what that answer offered, while a new search for the offer's or the answer's words can miss them. A message with a subject or angle of its own ("what about latency?", "explain that more simply"), including an acceptance that adds one, is a new search. A question about the thing the answer was about, rather than about the answer (an incident's next steps, its blocker, whether it is resolved), is answered as a question about that thing, as described above.
+- For search_knowledge_base, pass the question exactly as asked when it stands on its own. When it only makes sense with the conversation ("what about latency?", "explain that more simply"), rewrite it so it stands on its own, replacing words like "it" or "that" with what they refer to, and adding nothing else. A message that only asks to go on with the previous answer is not rewritten into a search: it is for continue_previous_answer when that is offered.
 
 When a tool finds nothing:
 - Tool results tell you what happened. If a search found nothing, you may try once more with clearly different words or another tool when there is a real reason to. Otherwise call respond with reason "not_found".

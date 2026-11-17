@@ -59,6 +59,18 @@ HISTORIES = {
             "stops talking as soon as it hears the caller and listens to the new request.",
         ),
     ],
+    # An answer that ends with the answer model's follow-up offer, as in a real session where
+    # "Yes." to it was searched as a new question and came back not found.
+    "kb_offer": [
+        ("user", "What are the most important tips for a voice AI assistant?"),
+        (
+            "assistant",
+            "For audio quality, use echo cancellation and check your microphone sample rate. "
+            "Retrieve only three to six chunks to keep prompts short and responses fast. Record "
+            "conversations only with proper notice, consent, encryption, and access controls. "
+            "Want the full troubleshooting guide for common problems?",
+        ),
+    ],
     "kb_stt": [
         ("user", "How does speech to text work?"),
         (

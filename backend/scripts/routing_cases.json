@@ -189,5 +189,13 @@
   {"group": "continue", "q": "and then?", "history": "kb_stt", "expect": "continue"},
   {"group": "continue", "q": "anything more on that?", "history": "kb_barge_in", "expect": "continue"},
   {"group": "continue", "q": "what about latency?", "history": "kb_stt", "expect": "kb"},
-  {"group": "continue", "q": "explain it like I am five", "history": "kb_barge_in", "expect": "kb"}
+  {"group": "continue", "q": "explain it like I am five", "history": "kb_barge_in", "expect": "kb"},
+  {"group": "continue", "q": "Yes.", "history": "kb_offer", "expect": "continue"},
+  {"group": "continue", "q": "sure, go ahead", "history": "kb_offer", "expect": "continue"},
+  {"group": "continue", "q": "yeah, let's hear it", "history": "kb_offer", "expect": "continue"},
+  {"group": "continue", "q": "is there more?", "history": "kb_barge_in", "expect": "continue"},
+  {"group": "continue", "q": "carry on", "history": "kb_stt", "expect": "continue"},
+  {"group": "continue", "q": "what comes next?", "history": "kb_stt", "expect": "continue"},
+  {"group": "continue", "q": "no thanks, how does barge-in work?", "history": "kb_offer", "expect": "kb"},
+  {"group": "continue", "q": "yes, and what about latency?", "history": "kb_offer", "expect": "kb"}
 ]
