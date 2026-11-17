@@ -10,7 +10,7 @@ incident answer is written from the incident's record only.
 import logging
 from concurrent.futures import Future, ThreadPoolExecutor
 
-from . import kb, llm, personalize, turn
+from . import answers, kb, llm, personalize, turn
 from .config import get_settings
 from .incident_sources import RECENT_DAYS, get_source
 from .incidents import (
@@ -34,7 +34,7 @@ from .prompts import (
 )
 from .schemas import ChatResponse, IncidentCard, IncidentChoice, Source
 from .tts_text import strip_markdown
-from .voice_limit import enforce_word_cap
+from .voice_limit import enforce_word_cap, with_follow_up
 
 log = logging.getLogger("voice_ai_genie")
 
@@ -85,8 +85,21 @@ def run_incident_chat(question: str, number: str) -> ChatResponse:
     return report_on_incident(question, incident)
 
 
-def report_on_incident(question: str, incident: dict) -> ChatResponse:
-    """Answer `question` from this incident's record and its latest work notes."""
+def _spoken(spoken: str, answer: str, follow_up: str) -> str:
+    """The spoken answer within the cap, with the model's follow-up offer added when it fits."""
+    limit = get_settings().voice_max_words
+    spoken = enforce_word_cap(spoken or strip_markdown(answer), limit, llm.shorten)
+    return with_follow_up(spoken, follow_up, limit)
+
+
+def report_on_incident(
+    question: str, incident: dict, continuing: "answers.StoredAnswer | None" = None
+) -> ChatResponse | None:
+    """Answer `question` from this incident's record and its latest work notes.
+
+    With `continuing` (the person asked to hear more of that earlier answer about this incident),
+    the model is told what was already said and says what comes next; None if the record adds
+    nothing more. Never None otherwise."""
     source = get_source()
     number = raw_value(incident.get("number"))
     notes = source.get_work_notes(
@@ -95,14 +108,22 @@ def report_on_incident(question: str, incident: dict) -> ChatResponse:
     ctx = build_context(incident, notes)
     turn.checkpoint()
     llm.notify("progress", "drafting")
-    result = llm.incident_answer(question, render(ctx))
+    if continuing:
+        result = llm.incident_answer(question, render(ctx), continuing.spoken, continuing.question)
+    else:
+        result = llm.incident_answer(question, render(ctx))
     turn.checkpoint()
     if result is None:
+        if continuing:
+            return None
         (text,) = personalize.apologize(INCIDENT_UNAVAILABLE_TEXT.format(number=number))
         return _incident_message(text)
 
-    spoken = result.spoken or strip_markdown(result.answer)
-    spoken = enforce_word_cap(spoken, get_settings().voice_max_words, llm.shorten)
+    spoken = _spoken(result.spoken, result.answer, result.follow_up)
+    if continuing:
+        answers.said_more(continuing, spoken)
+    else:
+        answers.remember_incident(question, number, spoken, grounded=True)
     card = IncidentCard(
         number=ctx.number,
         title=ctx.title,
@@ -283,17 +304,51 @@ def answer_from_passages(question: str, chunks: list[kb.Chunk]) -> ChatResponse 
     if not result.found or not result.answer:
         return None
 
-    spoken = result.spoken or strip_markdown(result.answer)
-    spoken = enforce_word_cap(spoken, get_settings().voice_max_words, llm.shorten)
+    spoken = _spoken(result.spoken, result.answer, result.follow_up)
+    answers.remember_kb(question, chunks, spoken, grounded=True)
+    return ChatResponse(answer=result.answer, spoken=spoken, grounded=True, sources=_sources(chunks))
 
+
+def _sources(chunks: list[kb.Chunk]) -> list[Source]:
     seen: set[str] = set()
     sources: list[Source] = []
     for c in chunks:
         if c.uri and c.uri not in seen:
             seen.add(c.uri)
             sources.append(Source(name=c.name, uri=c.uri))
+    return sources
 
-    return ChatResponse(answer=result.answer, spoken=spoken, grounded=True, sources=sources)
+
+def continue_answer(question: str, stored: "answers.StoredAnswer") -> ChatResponse | None:
+    """The next part of the person's last grounded answer, or None if its sources hold nothing
+    more. It is written from what that answer was built from, never from the stored text: the same
+    passages, or the incident read again now. It is grounded only if that answer was."""
+    if stored.kind == "incident":
+        turn.checkpoint()
+        llm.notify("progress", "reading_incident")
+        record = get_source().get_incident(stored.incident_number)
+        if not record:
+            return None
+        response = report_on_incident(question, record, continuing=stored)
+        if response is not None:
+            response.grounded = response.grounded and stored.grounded
+        return response
+
+    chunks = stored.chunks()
+    # The same gate as every answer: with no passages the answer model is never called.
+    if not chunks:
+        return None
+    turn.checkpoint()
+    llm.notify("progress", "drafting")
+    result = llm.answer(question, chunks, stored.spoken, stored.question)
+    turn.checkpoint()
+    if not result.found or not result.answer:
+        return None
+    spoken = _spoken(result.spoken, result.answer, result.follow_up)
+    answers.said_more(stored, spoken)
+    return ChatResponse(
+        answer=result.answer, spoken=spoken, grounded=stored.grounded, sources=_sources(chunks)
+    )
 
 
 def run_chat(question: str, incident_context: str | None = None) -> ChatResponse:

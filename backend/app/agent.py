@@ -31,7 +31,7 @@ from typing import Callable
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from . import actions, conversation, llm, personalize, pipeline, turn
+from . import actions, answers, conversation, llm, personalize, pipeline, turn
 from .config import get_settings
 from .incident_admin import IncidentNotFound
 from .incident_sources import IncidentSourceError
@@ -46,7 +46,7 @@ from .incidents import (
     raw_value,
 )
 from .kb import Chunk
-from .prompts import AGENT_SYSTEM_PROMPT
+from .prompts import agent_system_prompt
 from .schemas import ChatResponse, IncidentChoice
 from .tts_text import strip_markdown
 from .voice_limit import enforce_word_cap
@@ -241,6 +241,27 @@ def _list_active_p1s(t: AgentTurn, data: dict) -> Outcome:
     return Final(pipeline.run_active_p1_chat(t.question))
 
 
+def _continue_previous_answer(t: AgentTurn, data: dict) -> Outcome:
+    stored = answers.recall()
+    if stored is None:
+        return Observation(
+            "There is no earlier answer to go on with (none lately, or it has expired). "
+            "Answer the question another way."
+        )
+    if stored.kind == "incident":
+        t.used_incidents = True
+    response = pipeline.continue_answer(t.question, stored)
+    if response is None:
+        return Observation(
+            "The earlier answer's sources hold nothing more on that question than was already said."
+        )
+    return Final(response)
+
+
+def _can_continue() -> bool:
+    return answers.enabled()
+
+
 REASONS = ("clarify", "not_found", "cannot_do", "done", "other")
 
 
@@ -424,6 +445,15 @@ TOOLS: dict[str, Tool] = {
             _list_active_p1s,
         ),
         Tool(
+            "continue_previous_answer",
+            "Go on with the last answer from the knowledge base or an incident, when the user asks "
+            "to hear more of it: says what its sources hold beyond what was already said. Ends the "
+            "turn, unless there is no such answer or nothing more to say.",
+            {"type": "object", "properties": {}},
+            _continue_previous_answer,
+            available=_can_continue,
+        ),
+        Tool(
             "respond",
             "Reply to the user yourself: ask which one, say something was not found or cannot be "
             "done, or report a change just written. Never states facts no tool returned. Ends the turn.",
@@ -582,7 +612,7 @@ def _loop(t: AgentTurn) -> ChatResponse:
         try:
             resp = _client().converse(
                 modelId=s.agent_model_id,
-                system=[{"text": AGENT_SYSTEM_PROMPT}],
+                system=[{"text": agent_system_prompt(s.spoken_target_words)}],
                 messages=messages,
                 toolConfig={
                     "tools": config_tools,

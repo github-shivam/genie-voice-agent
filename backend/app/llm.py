@@ -14,13 +14,13 @@ from .config import get_settings
 from .json_stream import scan_object
 from .kb import Chunk
 from .prompts import (
-    INCIDENT_SYSTEM_PROMPT,
     SHORTEN_PROMPT,
-    SUBMIT_ANSWER_TOOL,
-    SUBMIT_INCIDENT_TOOL,
-    SYSTEM_PROMPT,
+    answer_system_prompt,
+    answer_tool,
+    incident_system_prompt,
+    incident_tool,
 )
-from .voice_limit import word_count
+from .voice_limit import with_follow_up, word_count
 
 log = logging.getLogger("voice_ai_genie")
 
@@ -62,6 +62,9 @@ class LlmAnswer:
     found: bool
     answer: str
     spoken: str
+    # The model's offer of a next step, not yet checked (see voice_limit.with_follow_up). Empty when
+    # it was already added to `spoken` while streaming.
+    follow_up: str = ""
 
 
 @lru_cache
@@ -130,8 +133,18 @@ class SentenceSplitter:
         return found
 
 
+def _follow_up_settled(fields: dict, partial: tuple[str, str] | None) -> bool:
+    """Whether the follow-up offer, which comes right after "spoken", is known: written, or skipped
+    because the model went on to the reading answer."""
+    return "follow_up" in fields or "answer" in fields or bool(partial and partial[0] == "answer")
+
+
 def _stream_tool_input(
-    request: dict, listener: Listener, gate: str | None, sentences: bool = False
+    request: dict,
+    listener: Listener,
+    gate: str | None,
+    sentences: bool = False,
+    follow_up: bool = False,
 ) -> dict | None:
     """`converse_stream` for a forced tool call: tell `listener` about the spoken and answer
     fields as they arrive and return the finished tool input.
@@ -142,11 +155,18 @@ def _stream_tool_input(
     With `sentences`, the spoken field is reported sentence by sentence ("spoken_part") as it is
     written, and the returned input's `spoken` is exactly those sentences joined. If no whole
     sentence fits the word cap, the single "spoken" report is used as usual.
+
+    With `follow_up`, the spoken answer is reported once the follow-up offer after it is known, with
+    the offer added if it passes the checks and fits the cap (`with_follow_up`); with `sentences` it
+    is one more part. The returned input then has the offer already in `spoken` and an empty
+    `follow_up`, so it is never added twice.
     """
     stream = _client().converse_stream(**request)["stream"]
     limit = get_settings().voice_max_words
     raw = ""
     spoken_sent = False
+    spoken_said: str | None = None  # the single "spoken" report, as sent
+    follow_up_used = False
     answer_sent = 0
     splitter = SentenceSplitter(limit) if sentences else None
     stop_reason = None
@@ -166,19 +186,32 @@ def _stream_tool_input(
                 continue
 
             spoken = fields.get("spoken")
+            settled = not follow_up or _follow_up_settled(fields, partial)
             if splitter:
                 written = spoken if isinstance(spoken, str) else None
                 if written is None and partial and partial[0] == "spoken":
                     written = partial[1]
                 for sentence in splitter.feed(written or "", complete=isinstance(spoken, str)):
                     listener("spoken_part", sentence)
+                if follow_up and splitter.parts and isinstance(spoken, str) and settled and not follow_up_used:
+                    follow_up_used = True
+                    so_far = " ".join(splitter.parts)
+                    extra = with_follow_up(so_far, str(fields.get("follow_up") or ""), limit)[len(so_far) :].strip()
+                    if extra and not splitter.capped:
+                        splitter.parts.append(extra)
+                        listener("spoken_part", extra)
             if splitter and splitter.parts:
                 pass  # already being spoken sentence by sentence
-            elif not spoken_sent and isinstance(spoken, str) and spoken.strip():
+            elif not spoken_sent and isinstance(spoken, str) and spoken.strip() and settled:
                 spoken_sent = True
                 # Too long: left for the pipeline, which shortens it before speech.
                 if word_count(spoken.strip()) <= limit:
-                    listener("spoken", spoken.strip())
+                    said = spoken.strip()
+                    if follow_up:
+                        follow_up_used = True
+                        said = with_follow_up(said, str(fields.get("follow_up") or ""), limit)
+                    spoken_said = said
+                    listener("spoken", said)
 
             text = fields.get("answer")
             if text is None and partial and partial[0] == "answer":
@@ -207,13 +240,19 @@ def _stream_tool_input(
     if splitter and splitter.parts:
         # What was spoken is final: the answer's spoken text must match it exactly.
         data["spoken"] = " ".join(splitter.parts)
+        if follow_up_used:
+            data["follow_up"] = ""  # already one of the parts, if it was usable
+    elif follow_up_used and spoken_said is not None:
+        data["spoken"] = spoken_said
+        data["follow_up"] = ""
     return data
 
 
 def _tool_input(
     system: str, tool: dict, user_text: str, gate: str | None = None
 ) -> dict | None:
-    """Make the model call `tool` and return its input, or None if it did not."""
+    """Make the model call `tool` and return its input, or None if it did not. A tool with a
+    `follow_up` field gets the offer handled while streaming (see `_stream_tool_input`)."""
     name = tool["toolSpec"]["name"]
     request = dict(
         modelId=get_settings().bedrock_model_id,
@@ -225,7 +264,8 @@ def _tool_input(
     )
     listener = _listener.get()
     if listener is not None:
-        return _stream_tool_input(request, listener, gate, _sentences.get())
+        follow_up = "follow_up" in tool["toolSpec"]["inputSchema"]["json"]["properties"]
+        return _stream_tool_input(request, listener, gate, _sentences.get(), follow_up)
     resp = _client().converse(**request)
     for block in resp["output"]["message"]["content"]:
         tool_use = block.get("toolUse")
@@ -234,13 +274,38 @@ def _tool_input(
     return None
 
 
-def answer(question: str, chunks: list[Chunk]) -> LlmAnswer:
-    """Ask the model for a detailed answer and a short spoken answer, using only the chunks."""
+def _follow_up_words() -> int:
+    s = get_settings()
+    return s.spoken_follow_up_max_words if s.spoken_follow_up_enabled else 0
+
+
+def _continuing_block(already_said: str | None, original_question: str | None) -> str:
+    """What the person already heard of the answer they want more of, and what they first asked."""
+    if not already_said:
+        return ""
+    text = f"<already_said>\n{already_said}\n</already_said>\n\n"
+    if original_question:
+        text += f"Original question: {original_question}\n"
+    return text
+
+
+def answer(
+    question: str,
+    chunks: list[Chunk],
+    already_said: str | None = None,
+    original_question: str | None = None,
+) -> LlmAnswer:
+    """Ask the model for a detailed answer and a short spoken answer, using only the chunks.
+
+    With `already_said` the person asked to hear more of an earlier answer to `original_question`
+    from these same passages: the model says what comes next, or found=false if nothing does."""
     user_text = (
         f"{_conversation_block()}<passages>\n{_format_passages(chunks)}\n</passages>\n\n"
-        f"Question: {question}"
+        f"{_continuing_block(already_said, original_question)}Question: {question}"
     )
-    data = _tool_input(SYSTEM_PROMPT, SUBMIT_ANSWER_TOOL, user_text, gate="found")
+    words = _follow_up_words()
+    system = answer_system_prompt(get_settings().spoken_target_words, words, bool(already_said))
+    data = _tool_input(system, answer_tool(words > 0), user_text, gate="found")
     if data is None:
         # The model did not call the tool: treat as not answerable rather than guess.
         return LlmAnswer(found=False, answer="", spoken="")
@@ -248,6 +313,7 @@ def answer(question: str, chunks: list[Chunk]) -> LlmAnswer:
         found=bool(data.get("found")),
         answer=str(data.get("answer", "")).strip(),
         spoken=str(data.get("spoken", "")).strip(),
+        follow_up=str(data.get("follow_up") or "").strip(),
     )
 
 
@@ -257,19 +323,32 @@ class IncidentAnswer:
     spoken: str
     teams_involved: list[str]
     blocking_teams: list[str]
+    follow_up: str = ""  # as in LlmAnswer
 
 
 def _names(value) -> list[str]:
     return [str(v).strip() for v in value if str(v).strip()] if isinstance(value, list) else []
 
 
-def incident_answer(question: str, incident_text: str) -> IncidentAnswer | None:
-    """Ask the model to report on one incident, using only its record."""
+def incident_answer(
+    question: str,
+    incident_text: str,
+    already_said: str | None = None,
+    original_question: str | None = None,
+) -> IncidentAnswer | None:
+    """Ask the model to report on one incident, using only its record. With `already_said`, as in
+    `answer`: None when the record adds nothing to what was said."""
     user_text = (
-        f"{_conversation_block()}<incident>\n{incident_text}\n</incident>\n\nQuestion: {question}"
+        f"{_conversation_block()}<incident>\n{incident_text}\n</incident>\n\n"
+        f"{_continuing_block(already_said, original_question)}Question: {question}"
     )
-    data = _tool_input(INCIDENT_SYSTEM_PROMPT, SUBMIT_INCIDENT_TOOL, user_text)
-    if data is None:
+    words = _follow_up_words()
+    continuing = bool(already_said)
+    system = incident_system_prompt(get_settings().spoken_target_words, words, continuing)
+    data = _tool_input(
+        system, incident_tool(words > 0, continuing), user_text, gate="found" if continuing else None
+    )
+    if data is None or (continuing and data.get("found") is not True):
         return None
     answer = str(data.get("answer", "")).strip()
     if not answer:
@@ -279,6 +358,7 @@ def incident_answer(question: str, incident_text: str) -> IncidentAnswer | None:
         spoken=str(data.get("spoken", "")).strip(),
         teams_involved=_names(data.get("teams_involved")),
         blocking_teams=_names(data.get("blocking_teams")),
+        follow_up=str(data.get("follow_up") or "").strip(),
     )
 
 

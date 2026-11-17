@@ -102,6 +102,24 @@ class Settings(BaseSettings):
     retrieval_top_k: int = 5
     min_relevance_score: float = 0.35
     voice_max_words: int = 50
+    # What the models are asked to keep the spoken answer to: a conversational turn, well under
+    # the hard cap above, so the person can steer with a follow-up instead of sitting through a
+    # monologue.
+    spoken_target_words: int = 25
+    # The answer models may end the spoken answer with one short offer of a next step that the
+    # passages or the record hold but the spoken answer did not say ("Want the troubleshooting
+    # steps?"). It is added in code, only if it passes the line checks and the whole stays within
+    # VOICE_MAX_WORDS.
+    spoken_follow_up_enabled: bool = False
+    spoken_follow_up_max_words: int = 10
+    # The agent may go on with the last grounded answer ("tell me more", "go on"): the answer
+    # model is given the same passages (or the incident, read again) and what was already said,
+    # and says what comes next. The last grounded answer is kept per account in this DynamoDB
+    # table (partition key 'user_id' String, TTL on 'expires_at'; scripts/seed_incidents.py
+    # creates it) for this long.
+    continue_answer_enabled: bool = False
+    continue_answer_ttl_secs: int = 600
+    answer_memory_table: str = "genie_answer_memory"
     # Voice turns only: speak the answer a sentence at a time, as the model writes it, instead of
     # after the whole spoken field. Faster to start, but a sentence already spoken can no longer be
     # rewritten, so the spoken answer is then whole sentences cut at VOICE_MAX_WORDS.

@@ -6,7 +6,7 @@ from app.config import Settings
 from app.conversation import conversation as chat_history
 from app.kb import Chunk
 from app.personalize import Address
-from app.prompts import AGENT_SYSTEM_PROMPT, NOT_FOUND_TEXT
+from app.prompts import NOT_FOUND_TEXT, agent_system_prompt
 from app.schemas import HistoryTurn
 
 THROTTLED = ClientError({"Error": {"Code": "ThrottlingException", "Message": "slow down"}}, "Converse")
@@ -108,7 +108,7 @@ def test_a_kb_question_takes_one_agent_call_and_is_answered_from_the_passages(kb
     assert len(fake.requests) == 1
     req = fake.requests[0]
     assert fake.choice() == {"any": {}}  # the model must call a tool, and picks which
-    assert req["system"] == [{"text": AGENT_SYSTEM_PROMPT}]
+    assert req["system"] == [{"text": agent_system_prompt(Settings(_env_file=None).spoken_target_words)}]
     assert "temperature" not in req["inferenceConfig"]
     assert fake.text().endswith("Question: How does STT work?")
     assert "Incident discussed in the previous answer: none" in fake.text()

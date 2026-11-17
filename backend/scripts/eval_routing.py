@@ -29,11 +29,15 @@ from pathlib import Path
 
 from app import agent, conversation, pipeline
 from app.agent import Final
+from app.config import get_settings
 from app.schemas import ChatResponse, HistoryTurn
 from app.seed_data import load_seed
 
 CASES_FILE = Path(__file__).with_name("routing_cases.json")
 INCIDENT_TOOLS = {"get_incident", "find_incidents", "list_active_p1s"}
+# With CONTINUE_ANSWER_ENABLED the agent is offered continue_previous_answer, and the "continue"
+# cases are run. A case with "also": "continue" accepts it too ("tell me more").
+CONTINUE_ON = get_settings().continue_answer_enabled
 
 HISTORIES = {
     "p1_listing": [
@@ -118,6 +122,12 @@ def _install_stubs() -> None:
         tools["search_knowledge_base"],
         run=lambda t, data: Final(_marker("kb", query=str(data.get("query") or ""))),
     )
+    # Going on with the last answer: offered (as if one were stored) when the setting is on.
+    tools["continue_previous_answer"] = dataclasses.replace(
+        tools["continue_previous_answer"],
+        run=lambda t, data: Final(_marker("continue")),
+        available=lambda: CONTINUE_ON,
+    )
     agent.TOOLS = {name: _recorded(tool) for name, tool in tools.items()}
 
 
@@ -147,6 +157,10 @@ def _accepts(expected, value: str) -> bool:
 
 
 def _route_ok(case: dict, got: dict) -> bool:
+    if got["kind"] == "continue" and case.get("also") == "continue":
+        return True
+    if case["expect"] == "continue":
+        return got["kind"] == "continue"
     if case["expect"] == "kb":
         return got["kind"] == "kb"
     if case["expect"] == "kb_or_respond":
@@ -157,6 +171,10 @@ def _route_ok(case: dict, got: dict) -> bool:
 def _exact(case: dict, got: dict) -> bool:
     expect = case["expect"]
     kind = got["kind"]
+    if kind == "continue" and case.get("also") == "continue":
+        return True
+    if expect == "continue":
+        return kind == "continue"
     if expect == "kb":
         return kind == "kb"
     if expect == "kb_or_respond":
@@ -225,6 +243,8 @@ def main() -> int:
     args = parser.parse_args()
 
     cases = json.loads(CASES_FILE.read_text(encoding="utf-8"))
+    if not CONTINUE_ON:
+        cases = [c for c in cases if c["expect"] != "continue"]
     if args.group:
         cases = [c for c in cases if c["group"] == args.group]
     _install_stubs()

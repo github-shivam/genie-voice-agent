@@ -174,8 +174,11 @@ def test_a_very_late_acknowledgement_is_dropped(agent, monkeypatch):
 
 
 def _talker_settings(monkeypatch, **kw):
+    from app import spoken_line
+
     s = Settings(_env_file=None, **kw)
     monkeypatch.setattr(talker, "get_settings", lambda: s)
+    monkeypatch.setattr(spoken_line, "get_settings", lambda: s)
     return s
 
 

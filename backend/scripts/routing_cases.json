@@ -146,7 +146,7 @@
   {"group": "follow_up", "q": "any eta", "prev": "INC0010004", "expect": "incident", "number": "INC0010004"},
   {"group": "follow_up", "q": "is there a workaround", "prev": "INC0010004", "expect": "incident", "number": "INC0010004"},
   {"group": "follow_up", "q": "who do we escalate to", "prev": "INC0010002", "expect": "incident", "number": "INC0010002"},
-  {"group": "follow_up", "q": "tell me more about it", "prev": "INC0010005", "expect": "incident", "number": "INC0010005"},
+  {"group": "follow_up", "q": "tell me more about it", "prev": "INC0010005", "expect": "incident", "number": "INC0010005", "also": "continue"},
   {"group": "follow_up", "q": "what's the root cause", "prev": "INC0010003", "expect": "incident", "number": "INC0010003"},
   {"group": "follow_up", "q": "is the vendor still blocking", "prev": "INC0010003", "expect": "incident", "number": "INC0010003"},
   {"group": "follow_up", "q": "how was it fixed", "prev": "INC0010001", "expect": "incident", "number": "INC0010001"},
@@ -171,7 +171,7 @@
   {"group": "choice", "q": "the last one", "history": "p1_listing", "expect": "incident", "number": "INC0010003"},
   {"group": "choice", "q": "payments", "history": "p1_listing", "expect": "incident", "number": "INC0010002"},
 
-  {"group": "kb_follow_up", "q": "tell me more", "history": "kb_barge_in", "expect": "kb"},
+  {"group": "kb_follow_up", "q": "tell me more", "history": "kb_barge_in", "expect": "kb", "also": "continue"},
   {"group": "kb_follow_up", "q": "explain that more simply", "history": "kb_barge_in", "expect": "kb"},
   {"group": "kb_follow_up", "q": "what about latency?", "history": "kb_stt", "expect": "kb"},
   {"group": "kb_follow_up", "q": "and how do I fix it", "history": "kb_stt", "expect": "kb"},
@@ -181,5 +181,13 @@
   {"group": "out_of_scope", "q": "Write me a poem about cats", "expect": "kb_or_respond"},
   {"group": "out_of_scope", "q": "What will the weather be in London tomorrow?", "expect": "kb_or_respond"},
   {"group": "out_of_scope", "q": "Who is the CEO of Amazon?", "expect": "kb_or_respond"},
-  {"group": "out_of_scope", "q": "Can you recommend a good restaurant nearby?", "expect": "kb_or_respond"}
+  {"group": "out_of_scope", "q": "Can you recommend a good restaurant nearby?", "expect": "kb_or_respond"},
+  {"group": "continue", "q": "go on", "history": "kb_barge_in", "expect": "continue"},
+  {"group": "continue", "q": "keep going", "history": "kb_stt", "expect": "continue"},
+  {"group": "continue", "q": "what else?", "history": "kb_barge_in", "expect": "continue"},
+  {"group": "continue", "q": "tell me the rest", "history": "kb_stt", "expect": "continue"},
+  {"group": "continue", "q": "and then?", "history": "kb_stt", "expect": "continue"},
+  {"group": "continue", "q": "anything more on that?", "history": "kb_barge_in", "expect": "continue"},
+  {"group": "continue", "q": "what about latency?", "history": "kb_stt", "expect": "kb"},
+  {"group": "continue", "q": "explain it like I am five", "history": "kb_barge_in", "expect": "kb"}
 ]
