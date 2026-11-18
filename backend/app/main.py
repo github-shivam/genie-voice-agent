@@ -163,7 +163,7 @@ async def voice_relation(req: RelationRequest):
     s = get_settings()
     if not eot.relation_model(s):
         return RelationResponse(relation="new_question", source="off")
-    with conversation(req.history):
+    with conversation(req.history, summarize=False):
         history = conversation_render()
     future = asyncio.get_running_loop().run_in_executor(
         _turn_taking_pool, eot.relation, req.previous, req.utterance, history
@@ -194,7 +194,7 @@ async def end_of_turn(req: EndOfTurnRequest):
     d = eot.detector(s)
     if d is None:
         return EndOfTurnResponse(wait_ms=eot.wait_ms(None, s), source="off")
-    with conversation(req.history):
+    with conversation(req.history, summarize=False):
         history = conversation_render()
     # Not wait_for: that would wait for the model call to finish before giving up on it.
     future = asyncio.get_running_loop().run_in_executor(

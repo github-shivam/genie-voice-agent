@@ -211,6 +211,52 @@ def test_no_summary_when_off(monkeypatch, summaries):
     assert summaries == []
 
 
+def test_no_summary_when_asked_not_to_summarize(monkeypatch, summaries):
+    _use(monkeypatch, history_summary_enabled=True, history_token_budget=12, history_chars_per_token=4.0)
+    with chat_history(_turns(5)):
+        pass  # a summary of the older turns is now cached
+    with chat_history(_turns(5), summarize=False):
+        shown = conversation.render()
+    assert conversation.SUMMARY_LABEL not in shown
+    assert shown == "Assistant: turn 03\nUser: turn 04", "only the newest turns that fit"
+    with chat_history(_turns(9), summarize=False):
+        pass
+    assert len(summaries) == 1, "no summary started without one"
+
+
+def test_the_turn_taking_routes_start_no_summary(monkeypatch):
+    s = _use(
+        monkeypatch,
+        history_summary_enabled=True,
+        history_token_budget=12,
+        history_chars_per_token=4.0,
+        eot_enabled=True,
+        voice_relation_enabled=True,
+    )
+    monkeypatch.setattr(main, "get_settings", lambda: s)
+    monkeypatch.setattr(main.eot, "get_settings", lambda: s)
+    calls = []
+    monkeypatch.setattr(summary, "for_turns", lambda *a, **kw: calls.append(a) or "")
+    seen = []
+
+    class Detector:
+        def predict(self, partial, history):
+            seen.append(history)
+            return 1.0
+
+    monkeypatch.setattr(main.eot, "detector", lambda s=None: Detector())
+    monkeypatch.setattr(main.eot, "relation", lambda p, u, h: seen.append(h) or "continuation")
+    history = [{"role": t.role, "text": t.text} for t in _turns(9)]
+    client = TestClient(main.app)
+    eot_res = client.post("/api/voice/end-of-turn", json={"partial": "what is", "history": history})
+    rel_res = client.post(
+        "/api/voice/relation", json={"previous": "what is", "utterance": "latency", "history": history}
+    )
+    assert eot_res.json()["source"] == "model" and rel_res.json()["source"] == "model"
+    assert calls == []
+    assert seen == ["Assistant: turn 07\nUser: turn 08"] * 2
+
+
 def test_the_summary_is_cleaned_and_kept_short(monkeypatch):
     _use(monkeypatch, history_summary_max_words=4)
 
