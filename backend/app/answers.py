@@ -71,7 +71,8 @@ class StoredAnswer:
 
     @classmethod
     def from_item(cls, item: dict) -> "StoredAnswer":
-        return cls(
+        """Raises KeyError, TypeError or ValueError (JSONDecodeError included) for a damaged item."""
+        answer = cls(
             user_key=str(item["user_id"]),
             kind=str(item["kind"]),
             question=str(item.get("question") or ""),
@@ -81,6 +82,8 @@ class StoredAnswer:
             passages=json.loads(item.get("passages") or "[]"),
             incident_number=str(item.get("incident_number") or ""),
         )
+        answer.chunks()  # fail here, not later in the continuation, if a passage is malformed
+        return answer
 
 
 class AnswerStore(Protocol):
@@ -205,6 +208,9 @@ def recall() -> StoredAnswer | None:
         return get_store().get(_key())
     except (BotoCoreError, ClientError) as e:
         log.warning("Could not read the last answer: %s", e)
+        return None
+    except (KeyError, TypeError, ValueError) as e:
+        log.warning("The last answer is unreadable, ignoring it: %r", e)
         return None
 
 

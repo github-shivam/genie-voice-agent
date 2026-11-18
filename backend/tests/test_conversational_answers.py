@@ -361,6 +361,35 @@ def test_the_dynamodb_store_round_trips_and_checks_expiry():
     assert store.get("someone-else") is None
 
 
+@pytest.mark.parametrize(
+    "damage",
+    [
+        lambda item: item.pop("kind"),
+        lambda item: item.pop("expires_at"),
+        lambda item: item.update(expires_at="soon"),
+        lambda item: item.update(passages="{not json"),
+        lambda item: item.update(passages="42"),
+        lambda item: item.update(passages='[{"text": "no score or uri"}]'),
+    ],
+)
+def test_a_damaged_stored_answer_reads_as_none(monkeypatch, damage):
+    from .conftest import MemTable
+
+    table = MemTable(["user_id"])
+
+    class Resource:
+        def Table(self, name):
+            return table
+
+    store = answers.DynamoAnswerStore(resource=Resource(), clock=lambda: 1000.0)
+    store.put(_stored(expires_at=1600))
+    damage(table.items[(_key(),)])
+    _settings(monkeypatch, continue_answer_enabled=True)
+    monkeypatch.setattr(answers, "get_store", lambda: store)
+    with actions.acting_as(OWNER):
+        assert answers.recall() is None
+
+
 def test_a_failing_store_never_breaks_an_answer(monkeypatch):
     from botocore.exceptions import ClientError
 
