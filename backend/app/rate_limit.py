@@ -34,12 +34,13 @@ class RateLimiter:
         """Count a hit and say yes, or say no (and count nothing) when the key is at its limit."""
         return self.hit(key) is not None
 
-    def hit(self, key: str) -> float | None:
-        """Like `allow`, but returns when the hit was counted (for `refund`), or None."""
+    def hit(self, key: str, over: int = 0) -> float | None:
+        """Like `allow`, but returns when the hit was counted (for `refund`), or None. `over` lets
+        the key go that many hits past its limit."""
         now = self.clock()
         with self._lock:
             hits = self._current(key, now)
-            if len(hits) >= self.limit:
+            if len(hits) >= self.limit + over:
                 return None
             hits.append(now)
             return now
@@ -53,19 +54,22 @@ class RateLimiter:
             hits.remove(at)
             return True
 
-    def remaining(self, key: str) -> int:
-        """Hits the key may still make right now. Counts nothing."""
+    def remaining(self, key: str, over: int = 0) -> int:
+        """Hits the key may still make right now (`over` as in `hit`). Counts nothing."""
         with self._lock:
-            return max(0, self.limit - len(self._current(key, self.clock())))
+            return max(0, self.limit + over - len(self._current(key, self.clock())))
 
     def retry_after(self, key: str) -> int | None:
-        """Whole seconds until the oldest hit in the window expires, or None with no hits."""
+        """Whole seconds until a hit is free again: until the oldest hit in the window expires, or,
+        when the key has gone over its limit, the one whose expiry brings it back under. None with
+        no hits."""
         now = self.clock()
         with self._lock:
             hits = self._current(key, now)
             if not hits:
                 return None
-            return max(1, math.ceil(hits[0] + self.window - now))
+            freeing = hits[max(0, len(hits) - self.limit)]
+            return max(1, math.ceil(freeing + self.window - now))
 
 
 _limiter: RateLimiter | None = None

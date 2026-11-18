@@ -131,6 +131,22 @@ def test_an_unusable_spoken_line_is_replaced_before_the_suggestions(catalog, kb,
     assert res.spoken.startswith(NOT_COVERED_SPOKEN + " ")
 
 
+@pytest.mark.parametrize("reason", ["clarify", "cannot_do", "done", "other"])
+def test_only_a_not_found_reply_carries_suggestions(catalog, kb, agent_script, reason):
+    # A question back after a failed search: with suggestions, its spoken line could be swapped for
+    # "I don't have information on that" while the screen still showed the question.
+    catalog["topics"] = [ASR]
+    question_back = "Do you mean inbound or outbound call flows, with 2 options?"
+    agent_script(
+        ("search_knowledge_base", {"query": "call flows"}),
+        ("respond", {"reason": reason, "answer": question_back, "spoken": question_back, "suggestions": ["t1"]}),
+    )
+    res = agent.run("call flows?")
+    assert res.suggestions == []
+    assert res.answer == question_back
+    assert NOT_COVERED_SPOKEN not in res.spoken and "call flows" in res.spoken
+
+
 def test_suggestions_that_do_not_fit_the_spoken_limit_are_left_out(monkeypatch, catalog, kb, agent_script):
     _settings(monkeypatch, voice_max_words=20)
     catalog["topics"] = [ASR, TTS]

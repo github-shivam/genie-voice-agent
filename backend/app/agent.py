@@ -311,7 +311,10 @@ def _respond(t: AgentTurn, data: dict) -> Outcome:
     spoken = " ".join(str(data.get("spoken") or "").split()) or strip_markdown(answer)
     spoken = enforce_word_cap(spoken, get_settings().voice_max_words, llm.shorten)
     reason = str(data.get("reason") or "other")
-    answer, spoken, topics = _with_suggestions(t, answer, spoken, _suggested(t, data))
+    # Only a not-found reply carries suggestions: their spoken form may replace the agent's line
+    # with NOT_COVERED_SPOKEN, which would contradict any other kind of reply (a question back).
+    suggested = _suggested(t, data) if reason == "not_found" else []
+    answer, spoken, topics = _with_suggestions(t, answer, spoken, suggested)
     # The name is added here, never by the model (personalize.py decides when it is due).
     if reason in ("not_found", "cannot_do"):
         answer, spoken = personalize.apologize(answer, spoken)

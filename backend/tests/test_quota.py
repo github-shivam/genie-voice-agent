@@ -190,6 +190,54 @@ def test_a_merged_question_costs_one(clock, abandoning, no_per_ip_limit):
     assert _remaining(tester) == 29
 
 
+def test_a_merged_question_costs_one_when_the_first_used_the_last_question(clock, abandoning, no_per_ip_limit):
+    abandoning.add("what is the")
+    tester = _client(TESTER)
+    for _ in range(29):
+        _ask(tester)
+    assert _stream(tester, "what is the", request_id="first-0001").status_code == 200
+    assert _remaining(tester) == 0
+    res = _stream(tester, "what is the latency", request_id="second-001", continues="first-0001")
+    assert res.status_code == 200 and '"done"' in res.text
+    assert _remaining(tester) == 0  # the merged question took the place of the first
+    assert _ask(tester).status_code == 429
+
+
+def test_at_the_limit_a_question_continuing_an_answered_one_is_refused(clock, abandoning, no_per_ip_limit):
+    tester = _client(TESTER)
+    for _ in range(29):
+        _ask(tester)
+    _stream(tester, "what is stt", request_id="first-0001")  # answered: it counts
+    res = _stream(tester, "what is stt really", request_id="second-001", continues="first-0001")
+    assert res.status_code == 429
+
+
+def test_at_the_limit_a_continuation_goes_at_most_one_over(clock, answered, no_per_ip_limit):
+    """The backend may not yet know the first was abandoned when the merged question arrives; if
+    the first turns out answered, both count and the next one frees up only when two have."""
+    tester = _client(TESTER)
+    _ask(tester)  # at 0 s
+    clock.now += 60
+    for _ in range(28):  # at 60 s
+        _ask(tester)
+    # The first used the last question and is still running when the merged question arrives.
+    key = quota._key(quota.users.authenticate(TESTER["username"], TESTER["password"]))
+    quota.continuations().started(key, "first-0001", quota._hourly_limiter().hit(key))
+    res = _stream(tester, "what is the latency", request_id="second-001", continues="first-0001")
+    assert res.status_code == 200
+    # A continuation of that one (not yet settled either) may not go further over.
+    res = _stream(tester, "what is the latency now", request_id="third-0001", continues="second-001")
+    assert res.status_code == 429
+    quota.question_ended(quota.users.authenticate(TESTER["username"], TESTER["password"]), "first-0001", False)
+    # The first was answered after all, so 31 count: the one from 0 s freeing up frees nothing.
+    clock.now += quota.HOUR_SECS - 61  # 1 s before the one from 0 s is an hour old
+    assert tester.get("/api/auth/usage").json() == {"limit": 30, "remaining": 0, "resets_in_secs": 61}
+    clock.now += 1
+    assert tester.get("/api/auth/usage").json() == {"limit": 30, "remaining": 0, "resets_in_secs": 60}
+    clock.now += 60
+    assert _remaining(tester) == 30
+
+
 def test_an_answered_question_is_never_given_back(clock, abandoning, no_per_ip_limit):
     tester = _client(TESTER)
     _stream(tester, "what is stt", request_id="first-0001")

@@ -29,7 +29,7 @@ import { actionStatus } from "./actions.js";
 import { trySignOut } from "./authGate.js";
 import { hasWords, isEchoOfPlayback } from "./echo.js";
 import { CONTINUATION_WINDOW_MS, VOICE_QUEUE_SIZE, VOICE_QUEUED_CAPTION } from "./config.js";
-import { chatHistory } from "./history.js";
+import { abandonedIds, chatHistory } from "./history.js";
 import { mentionsName } from "./personalize.js";
 import { actOnRelation, holdUtterance, mergeQuestions, routeUtterance } from "./turnTaking.js";
 import { usageLabel } from "./usage.js";
@@ -143,7 +143,8 @@ export default function App() {
   const duckTimerRef = useRef(null); // runs from "might be talking" until confirmed or dismissed
   const utteranceStartRef = useRef(null); // when the first words of what is being said were heard
   // The question being answered: { turn, question, userMsgId, requestId, voice, committedAt,
-  // answerAudio }. While none of its answer has been heard, more speech can be merged into it.
+  // answerAudio, answerMsgId, answering }. While none of its answer has been heard, more speech can
+  // be merged into it. `answering` stays true until its request has finished.
   const currentTurnRef = useRef(null);
   const heldRef = useRef([]); // said while Genie was busy: asked once the answer has finished
   // For the timing log: { turn, sentAt, speechEndedAt, firstAudio, answerAudio }.
@@ -375,7 +376,8 @@ export default function App() {
   async function judgeRemark(current, text, speechEndedAt) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), scribe.turnTaking()?.relation_timeout_ms || 0);
-    const before = messagesRef.current.filter((m) => m.id !== current.userMsgId);
+    const left = abandonedIds(current, { replaces: current.userMsgId, inProgress: current.answering });
+    const before = messagesRef.current.filter((m) => !left.includes(m.id));
     let relation = null;
     try {
       relation = (await voiceRelation(current.question, text, chatHistory(before), controller.signal)).relation;
@@ -418,8 +420,11 @@ export default function App() {
   //     replaces, which are abandoned and removed
   async function ask(question, { voice = false, speechEndedAt = null, continues = null, replaces = null } = {}) {
     const cutId = speakingAnswerId();
-    // Before this question is added; a question being replaced by this one is not history.
-    const earlier = replaces === null ? messagesRef.current : messagesRef.current.filter((m) => m.id !== replaces);
+    // Before this question is added. The question it replaces (a merge) is not history, and neither
+    // is the partial answer of a turn it aborts (removed from the chat once that turn has stopped).
+    const current = currentTurnRef.current;
+    const left = abandonedIds(current, { replaces, inProgress: !!current?.answering });
+    const earlier = messagesRef.current.filter((m) => !left.includes(m.id));
     const history = chatHistory(earlier, cutId);
     setVoiceNotice("");
     interruptSpeech(); // a new question ends whatever was still being said
@@ -434,7 +439,7 @@ export default function App() {
     let saidName = false; // Genie spoke the person's name during this turn
     const userMsgId = add({ role: "user", text: question });
     const sentAt = Date.now();
-    currentTurnRef.current = {
+    const thisTurn = {
       turn: myTurn,
       question,
       userMsgId,
@@ -442,7 +447,10 @@ export default function App() {
       voice,
       committedAt: sentAt,
       answerAudio: false,
+      answerMsgId: null, // the assistant message, once the answer starts arriving
+      answering: true,
     };
+    currentTurnRef.current = thisTurn;
     timingRef.current = { turn: myTurn, sentAt, speechEndedAt, firstAudio: null, answerAudio: null };
     setStatus("Thinking…");
     setStreaming(true);
@@ -455,6 +463,7 @@ export default function App() {
     const message = () => {
       if (id === null) {
         id = add({ role: "assistant", text: "", spoken: "", voice: spokenAloud });
+        thisTurn.answerMsgId = id;
         setStatus("");
       }
       return id;
@@ -543,6 +552,7 @@ export default function App() {
         setVoiceNotice(e.message);
       }
     } finally {
+      thisTurn.answering = false;
       if (turnRef.current === myTurn) {
         setStreaming(false);
         sinceNameRef.current = saidName ? 0 : Math.min(sinceName + 1, 99);

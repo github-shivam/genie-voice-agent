@@ -100,21 +100,27 @@ def fit(turns: list[tuple[str, str]], budget: int) -> tuple[list[tuple[str, str]
 
 
 @contextmanager
-def conversation(turns):
-    """Within this block, `render()` describes `turns` (objects with `role`, `text` and, for a
-    spoken answer, `spoken` and `detail`), kept to the token budget."""
+def conversation(turns, *, summarize: bool = True):
+    """Within this block, `render()` describes `turns` (objects with `role`, `text`, the browser's
+    `id` if it sent one and, for a spoken answer, `spoken` and `detail`), kept to the token budget.
+
+    With `summarize=False` the turns that do not fit are dropped and no summary is looked up or
+    started. The turn-taking calls use this: they need only the recent turns, run at every pause and
+    are not counted against the question quota, so they must not add summary model calls."""
     s = get_settings()
     kept: list[tuple[str, str]] = []
+    ids: list[str | None] = []
     for t in turns or []:
         text = _turn_text(t, s.history_spoken_for_voice)
         if text:
             kept.append((t.role, text))
+            ids.append(getattr(t, "id", None))
     older, recent = fit(kept, s.history_token_budget)
     summary = ""
-    if older and s.history_summary_enabled:
+    if older and summarize and s.history_summary_enabled:
         from . import summary as summaries  # summary.py uses the model client; keep this module light
 
-        summary = summaries.for_turns(older)
+        summary = summaries.for_turns(older, ids[: len(older)])
     token = _history.set(recent)
     summary_token = _summary.set(summary)
     try:

@@ -12,6 +12,9 @@ class HistoryTurn(BaseModel):
     # answer was shown as well. The backend decides which the models see (conversation.py).
     spoken: str | None = Field(default=None, max_length=4000)
     detail: bool = False
+    # The browser's id for the message, unique to its page, so the summary of the turns up to it
+    # is found again once the oldest turns have dropped out of what is sent (summary.py).
+    id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]{1,80}$")
 
 
 class ChatRequest(BaseModel):
