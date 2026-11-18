@@ -166,6 +166,44 @@ def test_the_summary_grows_from_the_previous_one(monkeypatch, summaries):
     assert summaries[1] == ([("assistant", "turn 03"), ("user", "turn 04")], "summary of 3 turns")
 
 
+def _window(first, n):
+    """`n` turns of a longer chat from turn `first`, with ids, as the browser sends its last few."""
+    return [
+        HistoryTurn(role="user" if i % 2 == 0 else "assistant", text=f"turn {i:02d}", id=f"page-{i}")
+        for i in range(first, first + n)
+    ]
+
+
+def _summary_line():
+    lines = conversation.render().splitlines()
+    return lines[0] if lines and lines[0].startswith(conversation.SUMMARY_LABEL) else ""
+
+
+def test_the_summary_is_found_when_the_oldest_turns_drop_out_of_the_window(monkeypatch, summaries):
+    _use(monkeypatch, history_summary_enabled=True, history_token_budget=12, history_chars_per_token=4.0)
+    with chat_history(_window(0, 6)):  # turns 0-3 do not fit; their summary is made
+        assert _summary_line() == ""
+    with chat_history(_window(2, 6)):  # the next question: turns 0 and 1 are no longer sent
+        shown = _summary_line()
+    assert shown == f"{conversation.SUMMARY_LABEL}: summary of 4 turns"
+    # The next summary goes on from the one up to turn 3, with turns 4 and 5.
+    assert summaries[1] == ([("user", "turn 04"), ("assistant", "turn 05")], "summary of 4 turns")
+    with chat_history(_window(4, 6)):
+        assert _summary_line() == f"{conversation.SUMMARY_LABEL}: summary of 2 turns after [summary of 4 turns]"
+    assert len(summaries) == 3, "one summary call per question, each for the two new turns"
+    assert summaries[2][0] == [("user", "turn 06"), ("assistant", "turn 07")]
+
+
+def test_a_summary_is_not_used_for_a_different_message_with_the_same_id(monkeypatch, summaries):
+    _use(monkeypatch, history_summary_enabled=True, history_token_budget=12, history_chars_per_token=4.0)
+    with chat_history(_window(0, 6)):
+        pass
+    other = _window(0, 6)
+    other[3] = HistoryTurn(role="assistant", text="something else", id="page-3")
+    with chat_history(other):
+        assert _summary_line() == ""
+
+
 def test_no_summary_when_off(monkeypatch, summaries):
     _use(monkeypatch, history_summary_enabled=False, history_token_budget=12, history_chars_per_token=4.0)
     with chat_history(_turns(9)):

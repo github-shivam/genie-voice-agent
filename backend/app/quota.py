@@ -11,7 +11,10 @@ the first half as a question. If they go on talking before any answer is heard, 
 that request and sends both halves as one question, marked as continuing the first (`continues`).
 The first is then given back, so the merged question costs one, but only if this backend saw that
 request abandoned before it had answered anything, and only within QUOTA_CONTINUATION_TTL_SECS. The
-per-IP chat cap still counts both requests.
+per-IP chat cap still counts both requests. The first may have used the tester's last question, and
+the backend may not yet know it was abandoned when the merged one arrives, so a merged question is
+let in one over the limit (never more) while the question it continues may still be given back. If
+that one turns out to have been answered, both count, and the tester waits for two to free up.
 
 The hourly count is kept in memory, keyed by account id, so restarting the backend clears it. This
 lives apart from rate_limit.py because it needs the signed-in user, and auth.py already imports
@@ -20,6 +23,7 @@ rate_limit.py.
 
 import logging
 import math
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -31,7 +35,7 @@ from . import users
 from .auth import current_user
 from .config import get_settings
 from .rate_limit import RateLimiter, limit_chat, limit_requests, limit_turn_taking
-from .schemas import UsageOut
+from .schemas import REQUEST_ID, UsageOut
 
 log = logging.getLogger("voice_ai_genie")
 
@@ -62,7 +66,18 @@ def _limit_message(limit: int, wait_secs: int) -> str:
     )
 
 
-def chat_guard(request: Request) -> users.User:
+async def _continues(request: Request) -> str | None:
+    """The request id the question says it continues (`continues` in the body), if it is one.
+    FastAPI has already read the body, so this reads it from memory."""
+    try:
+        body = await request.json()
+    except ValueError:
+        return None
+    value = body.get("continues") if isinstance(body, dict) else None
+    return value if isinstance(value, str) and re.fullmatch(REQUEST_ID, value) else None
+
+
+def chat_guard(request: Request, continues: str | None = Depends(_continues)) -> users.User:
     """For the chat routes: the signed-in user (401 when nobody is). The tester is held to the
     hourly limit (429 with Retry-After) and then the per-IP cap; the owner to nothing."""
     user = current_user(request)
@@ -70,12 +85,15 @@ def chat_guard(request: Request) -> users.User:
         return user
     limiter = _hourly_limiter()
     key = _key(user)
+    # A merged question may go one over the limit while the question it replaces may still be
+    # given back (see above): that one may have used the last question.
+    over = 1 if continues and continuations().replaceable(key, continues) else 0
     # Hourly limit first, but counted only once the per-IP cap has let the question through, so
     # a question refused for asking too fast does not use up an hourly one.
-    if limiter.remaining(key) == 0:
+    if limiter.remaining(key, over) == 0:
         _over_the_hourly_limit(limiter, key)
     limit_chat(request)
-    at = limiter.hit(key)
+    at = limiter.hit(key, over)
     if at is None:  # another question took the last one in the meantime
         _over_the_hourly_limit(limiter, key)
     request.state.question_counted_at = at  # so a merged question can give it back (see above)
@@ -138,6 +156,15 @@ class Continuations:
         with self._lock:
             self._expire(now)
             self._turns.setdefault((key, request_id), _Turn(counted_at, now))
+
+    def replaceable(self, key: str, request_id: str) -> bool:
+        """Whether this account's question `request_id` may still be given back to a question that
+        continues it: recent, not known to be answered, and not continued already."""
+        now = self.clock()
+        with self._lock:
+            self._expire(now)
+            turn = self._turns.get((key, request_id))
+            return turn is not None and not turn.done and not turn.continued
 
     def _settle(self, key: str, request_id: str, turn: _Turn) -> bool:
         if turn.done or not (turn.unanswered and turn.continued):
