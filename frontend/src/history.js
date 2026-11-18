@@ -10,6 +10,17 @@ export const INTERRUPTED_NOTE = "\n[The user interrupted this answer while it wa
 // dropped out of what is sent (summary.py).
 const PAGE_ID = newRequestId();
 
+// Message ids to leave out of the history sent with a new request, when `current` is the turn it
+// abandons: the question it replaces (`replaces`, a merge only), and the part of `current`'s answer
+// that has already arrived if that turn is still being answered. The aborted turn removes that
+// partial answer from the chat, but only after this history has gone out. A finished answer stays.
+export function abandonedIds(current, { replaces = null, inProgress = false } = {}) {
+  const ids = [];
+  if (replaces !== null) ids.push(replaces);
+  if (current && inProgress && current.answerMsgId != null) ids.push(current.answerMsgId);
+  return ids;
+}
+
 // The recent finished turns for the backend, so follow-ups such as "tell me more" work. The backend
 // owns the budget (HISTORY_TOKEN_BUDGET) and trims them; this sends enough of them, within the
 // lengths it accepts. An answer spoken in voice mode also carries what was said aloud (`spoken`) and

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { HISTORY_SEND_MAX_CHARS, HISTORY_SEND_TURNS } from "./config.js";
-import { chatHistory, INTERRUPTED_NOTE } from "./history.js";
+import { abandonedIds, chatHistory, INTERRUPTED_NOTE } from "./history.js";
 
 const user = (id, text) => ({ id, role: "user", text });
 const genie = (id, text, extra = {}) => ({ id, role: "assistant", text, ...extra });
@@ -83,5 +83,35 @@ describe("chatHistory", () => {
       role: "assistant",
       text: "Answer.",
     });
+  });
+});
+
+describe("abandonedIds", () => {
+  // The turn being answered: question 1, with answer 2 once its first piece has arrived.
+  const turn = (answerMsgId) => ({ userMsgId: 1, answerMsgId });
+  const leftOut = (messages, ids) => messages.filter((m) => !ids.includes(m.id)).map((m) => m.id);
+  const messages = [user(0, "Earlier."), user(1, "What is"), genie(2, "Half an")];
+
+  it("leaves out the replaced question and its partial answer on a merge", () => {
+    const ids = abandonedIds(turn(2), { replaces: 1, inProgress: true });
+    expect(ids).toEqual([1, 2]);
+    expect(leftOut(messages, ids)).toEqual([0]);
+  });
+
+  it("keeps the question but leaves out its partial answer when a new question replaces it", () => {
+    const ids = abandonedIds(turn(2), { inProgress: true });
+    expect(ids).toEqual([2]);
+    expect(leftOut(messages, ids)).toEqual([0, 1]);
+  });
+
+  it("keeps a finished answer", () => {
+    expect(abandonedIds(turn(2), { inProgress: false })).toEqual([]);
+    expect(abandonedIds(turn(2), { replaces: 1, inProgress: false })).toEqual([1]);
+  });
+
+  it("leaves out nothing more when no answer has arrived yet", () => {
+    expect(abandonedIds(turn(null), { inProgress: true })).toEqual([]);
+    expect(abandonedIds(turn(null), { replaces: 1, inProgress: true })).toEqual([1]);
+    expect(abandonedIds(null, { inProgress: true })).toEqual([]);
   });
 });
